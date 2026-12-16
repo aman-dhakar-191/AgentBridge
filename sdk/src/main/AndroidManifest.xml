@@ -9,6 +9,10 @@
         <intent>
             <action android:name="io.github.amandhakar.agenttools.TOOL_SERVICE" />
         </intent>
+        <!-- Lets an app with events tell the agent apps the user allowed that something new happened. -->
+        <intent>
+            <action android:name="io.github.amandhakar.agenttools.EVENTS_CHANGED" />
+        </intent>
     </queries>
 
     <application>

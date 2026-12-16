@@ -39,7 +39,8 @@ Extend `AgentToolService`, return your `AgentTool`s, and declare the service wit
 
 To let agents hear about things that happened in your app (a missed call, a new order), return your settings switch
 from `eventsEnabled()` and call `AgentEvents.record(context, type, title, data)`. Agent Bridge offers them as
-`bridge__get_events`. See [docs/DESIGN.md](docs/DESIGN.md#event-inbox).
+`bridge__get_events`, as MCP resources a client can subscribe to, and, if you turn it on per app, as "Ask Claude"
+notifications. See [docs/DESIGN.md](docs/DESIGN.md#event-inbox).
 
 ## Releases
 

@@ -21,6 +21,16 @@ object AgentTools {
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
 
+    /**
+     * Broadcast an app sends, only to the agent apps the user allowed, each time it records an event.
+     * It carries no event content: the agent app reads the events itself with [METHOD_EVENTS].
+     * Agent apps that want it declare a receiver for this action.
+     */
+    const val ACTION_EVENTS_CHANGED = "io.github.amandhakar.agenttools.EVENTS_CHANGED"
+
+    /** Extra on [ACTION_EVENTS_CHANGED]: the package of the app that recorded the event. */
+    const val EXTRA_PACKAGE = "io.github.amandhakar.agenttools.extra.PACKAGE"
+
     /** Listed under capabilities.experimental by apps whose events are on. */
     const val CAPABILITY_EVENTS = "agentEvents"
 

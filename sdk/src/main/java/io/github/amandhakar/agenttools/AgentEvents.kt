@@ -40,6 +40,23 @@ object AgentEvents {
             list += Event(id, now, type.take(48), title.take(300), data)
             save(context, list.takeLast(MAX_EVENTS))
         }
+        notifyAllowed(context)
+    }
+
+    /** Tells each allowed agent app that there is something new, without saying what. */
+    private fun notifyAllowed(context: Context) {
+        for (e in Access.all(context)) {
+            if (!e.allowed || e.packageName == context.packageName) continue
+            try {
+                context.sendBroadcast(
+                    android.content.Intent(AgentTools.ACTION_EVENTS_CHANGED)
+                        .setPackage(e.packageName)
+                        .putExtra(AgentTools.EXTRA_PACKAGE, context.packageName),
+                )
+            } catch (_: Exception) {
+                // The agent app is gone or refuses; it can still read the events when it asks.
+            }
+        }
     }
 
     /** Events newer than [afterId], oldest first, at most [limit]. */

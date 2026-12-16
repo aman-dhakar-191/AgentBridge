@@ -21,6 +21,11 @@ class HttpServer(private val port: Int, private val handler: (Request) -> Respon
         val body: ByteArray = ByteArray(0),
         val contentType: String? = null,
         val headers: Map<String, String> = emptyMap(),
+        /**
+         * For a long-lived reply such as Server-Sent Events: called after the headers with a function that sends
+         * one piece of the body at once. It returns when the reply is over; sending throws once the client is gone.
+         */
+        val stream: ((send: (String) -> Unit) -> Unit)? = null,
     ) {
         companion object {
             fun text(status: Int, text: String) = Response(status, text.toByteArray(), "text/plain; charset=utf-8")
@@ -68,6 +73,10 @@ class HttpServer(private val port: Int, private val handler: (Request) -> Respon
                         handler(req)
                     } catch (e: Exception) {
                         Response.text(500, "Internal error: ${e.javaClass.simpleName}")
+                    }
+                    if (res.stream != null) {
+                        writeStream(output, res)
+                        return
                     }
                     val keepAlive = !req.headers["connection"].equals("close", ignoreCase = true)
                     write(output, res, keepAlive)
@@ -150,6 +159,37 @@ class HttpServer(private val port: Int, private val handler: (Request) -> Respon
         out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
         out.write(res.body)
         out.flush()
+    }
+
+    /** Sends a reply whose body comes in pieces (chunked), then closes the connection. */
+    private fun writeStream(out: OutputStream, res: Response) {
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 ").append(res.status).append(' ').append(reason(res.status)).append("\r\n")
+        if (res.contentType != null) sb.append("Content-Type: ").append(res.contentType).append("\r\n")
+        sb.append("Transfer-Encoding: chunked\r\n")
+        sb.append("Cache-Control: no-store\r\n")
+        // Asks proxies in front of the tunnel not to hold the stream back.
+        sb.append("X-Accel-Buffering: no\r\n")
+        for ((k, v) in res.headers) sb.append(k).append(": ").append(v).append("\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+        out.flush()
+        val send: (String) -> Unit = { piece ->
+            val bytes = piece.toByteArray(Charsets.UTF_8)
+            if (bytes.isNotEmpty()) {
+                out.write((Integer.toHexString(bytes.size) + "\r\n").toByteArray(Charsets.ISO_8859_1))
+                out.write(bytes)
+                out.write("\r\n".toByteArray(Charsets.ISO_8859_1))
+                out.flush()
+            }
+        }
+        try {
+            res.stream!!.invoke(send)
+            out.write("0\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+        } catch (_: Exception) {
+            // The client left, or the server is stopping (which interrupts the wait for the next message).
+        }
     }
 
     private fun reason(code: Int) = when (code) {

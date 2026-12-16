@@ -154,6 +154,48 @@ class Registry(context: Context) : ToolBackend {
         return McpHandler.jsonResult(out)
     }
 
+    override suspend fun listResources(): JSONArray {
+        val out = JSONArray()
+        for (st in refresh().filter { it.events }) {
+            out.put(JSONObject()
+                .put("uri", eventsUri(st.prefix))
+                .put("name", "${st.provider.label} events")
+                .put("description", "Things ${st.provider.label} recorded for agents, such as missed calls, newest last. " +
+                    "Subscribe to hear when there is a new one.")
+                .put("mimeType", "application/json"))
+        }
+        return out
+    }
+
+    override suspend fun readResource(uri: String): JSONObject? {
+        val st = (_status.value.takeIf { it.isNotEmpty() } ?: refresh())
+            .firstOrNull { it.events && eventsUri(it.prefix) == uri } ?: return null
+        val p = st.provider
+        val lastSeen = seen.getLong(p.packageName, 0)
+        val arr = try {
+            client.listEvents(p, 0, 200)
+        } catch (e: Exception) {
+            return JSONObject().put("uri", uri).put("mimeType", "application/json")
+                .put("text", JSONObject().put("error", e.message ?: e.javaClass.simpleName).toString())
+        }
+        val events = JSONArray()
+        val from = maxOf(0, arr.length() - 50)
+        for (i in from until arr.length()) {
+            val e = arr.optJSONObject(i) ?: continue
+            events.put(JSONObject(e.toString()).put("unseen", e.optLong("id") > lastSeen))
+        }
+        val body = JSONObject().put("app", p.label).put("events", events)
+            .put("note", "Use the bridge__get_events and bridge__mark_events_seen tools to page and mark them seen.")
+        return JSONObject().put("uri", uri).put("mimeType", "application/json").put("text", body.toString())
+    }
+
+    /** The events resource of the app with [packageName], if the bridge knows it and its events are on. */
+    fun eventsUriFor(packageName: String): String? =
+        _status.value.firstOrNull { it.provider.packageName == packageName && it.events }?.let { eventsUri(it.prefix) }
+
+    fun providerFor(packageName: String): ToolProvider? =
+        _status.value.firstOrNull { it.provider.packageName == packageName }?.provider
+
     /** Marks events up to a cursor from get_events as seen, so unseen_only skips them next time. */
     fun markSeen(arguments: JSONObject): JSONObject {
         val cursor = arguments.optString("cursor").trim()
@@ -172,6 +214,8 @@ class Registry(context: Context) : ToolBackend {
     }
 
     companion object {
+        fun eventsUri(prefix: String) = "events://$prefix"
+
         /** Short, unique, tool-name-safe prefix per app, from its label: "Contacts" -> "contacts". */
         fun prefixes(providers: List<ToolProvider>): Map<ToolProvider, String> {
             val used = HashSet<String>()

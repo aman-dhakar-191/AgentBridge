@@ -116,6 +116,33 @@ when they check.
 - Agent Bridge adds two tools of its own: `bridge__get_events` (unseen events from every app, oldest first, plus a
   cursor) and `bridge__mark_events_seen(cursor)`. What has been seen is kept per app in the bridge.
 - Nothing leaves the phone until an agent asks, and the bridge only answers while its connector is on.
+- When an app records an event, the SDK sends `io.github.amandhakar.agenttools.EVENTS_CHANGED` (extra: the app's
+  package) to each agent app the user allowed. It carries no content. Agent apps that care declare a receiver.
+
+### Live events over MCP (subscriptions)
+
+The bridge also offers each app's events as an MCP resource, `events://<app>`, and declares
+`resources: {subscribe: true, listChanged: true}`.
+
+- `initialize` starts a session and the reply carries `Mcp-Session-Id`. An id the bridge doesn't know (it restarted)
+  is taken on rather than refused with 404, so clients that don't start over on 404 keep working.
+- `resources/subscribe` and `resources/unsubscribe` with a `uri` are kept per session.
+- `GET /mcp` with `Accept: text/event-stream` and the session id opens a Server-Sent Events stream. When an app pings
+  the bridge, every session subscribed to its resource gets `notifications/resources/updated`; when an app's events
+  appear for the first time, every session gets `notifications/resources/list_changed`. Messages that come while no
+  stream is open wait (up to 50) for the next one. A comment line keeps the stream alive every 20 seconds.
+- Every session start, subscribe, stream and notification is written to the Console tab's "Sessions and
+  subscriptions" log, so you can see what a client really does.
+
+Whether a client acts on these notifications is up to the client. Claude might list resources, subscribe, or do
+neither.
+
+### Ask Claude notifications
+
+Per app, off by default: when that app records an event, the bridge reads the new events from it and shows each in
+a notification with an "Ask Claude" button. The button opens the Claude app (`com.anthropic.claude`) with a message
+about the event typed in, using the standard share intent, or the share sheet if Claude doesn't take shared text.
+The user still presses Send.
 
 ## Known limits
 

@@ -153,7 +153,10 @@ private fun AppsTab(registry: Registry) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(s.provider.label, style = MaterialTheme.typography.titleMedium)
                 s.provider.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                if (s.events) Text("Events for agents: on", style = MaterialTheme.typography.bodySmall)
+                if (s.events) {
+                    Text("Events for agents: on", style = MaterialTheme.typography.bodySmall)
+                    AskClaudeSwitch(s.provider.packageName)
+                }
                 if (s.error != null) {
                     Text(s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -164,6 +167,41 @@ private fun AppsTab(registry: Registry) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AskClaudeSwitch(pkg: String) {
+    val ctx = LocalContext.current
+    var on by remember(pkg) { mutableStateOf(AskClaude.enabled(ctx, pkg)) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Ask Claude notifications", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Shows each new event with a button that opens Claude with it typed in. You still press Send.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Switch(checked = on, onCheckedChange = { on = it; AskClaude.setEnabled(ctx, pkg, it) })
+    }
+}
+
+@Composable
+private fun McpLog() {
+    val log by BridgeState.mcpLog.collectAsStateWithLifecycle()
+    Spacer(Modifier.height(8.dp))
+    Text("Sessions and subscriptions", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "What agents did with event subscriptions and streams, newest first.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (log.isEmpty()) Text("Nothing yet.", style = MaterialTheme.typography.bodySmall)
+    SelectionContainer {
+        Text(
+            log.asReversed().take(60).joinToString("\n"),
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 
@@ -254,7 +292,7 @@ private fun ConsoleTab(registry: Registry) {
                 Text(result, Modifier.padding(12.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }
         }
-    }
+    }    McpLog()
 }
 
 @Composable

@@ -20,6 +20,7 @@ class BridgeService : Service() {
         const val PORT = 8765
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
+        private const val KEEP_ALIVE_MS = 20_000L
 
         fun start(ctx: Context) {
             Prefs(ctx).wantOn = true
@@ -88,14 +89,43 @@ class BridgeService : Service() {
         val bearer = req.headers["authorization"]?.removePrefix("Bearer ")?.trim()
         val authorized = same(req.path, "/mcp/$secret") || (req.path == "/mcp" && bearer != null && same(bearer, secret))
         if (!authorized) return HttpServer.Response.text(404, "Not found")
+        val sessions = (application as BridgeApp).sessions
+        val sid = req.headers["mcp-session-id"]
         return when (req.method) {
             "POST" -> {
-                val out = runBlocking { handler.handle(String(req.body, Charsets.UTF_8)) }
-                if (out == null) HttpServer.Response(202) else HttpServer.Response.json(out)
+                val ctx = CallContext(sessions, sessions.forHeader(sid))
+                val out = runBlocking { handler.handle(String(req.body, Charsets.UTF_8), ctx) }
+                val headers = ctx.started?.let { mapOf("Mcp-Session-Id" to it.id) } ?: emptyMap()
+                if (out == null) HttpServer.Response(202, headers = headers)
+                else HttpServer.Response(200, out.toByteArray(), "application/json", headers)
             }
-            // No server-to-client stream: MCP lets a server answer GET with 405.
-            "GET", "DELETE" -> HttpServer.Response(405, headers = mapOf("Allow" to "POST"))
-            else -> HttpServer.Response(405, headers = mapOf("Allow" to "POST"))
+            "GET" -> {
+                if (req.headers["accept"]?.contains("text/event-stream") != true) {
+                    return HttpServer.Response(405, headers = mapOf("Allow" to "POST, DELETE"))
+                }
+                val session = sessions.forHeader(sid)
+                if (session == null) {
+                    BridgeState.logMcp("A client tried to open an event stream without a session id")
+                    return HttpServer.Response.text(400, "Send the Mcp-Session-Id from initialize")
+                }
+                HttpServer.Response(200, contentType = "text/event-stream", stream = { send ->
+                    val st = sessions.openStream(session)
+                    try {
+                        send(": connected\n\n")
+                        while (st.open) {
+                            val msg = st.next(KEEP_ALIVE_MS)
+                            if (msg == null) send(": keep-alive\n\n") else send("event: message\ndata: $msg\n\n")
+                        }
+                    } finally {
+                        sessions.closeStream(session, st)
+                    }
+                })
+            }
+            "DELETE" -> {
+                sessions.close(sid)
+                HttpServer.Response(200)
+            }
+            else -> HttpServer.Response(405, headers = mapOf("Allow" to "GET, POST, DELETE"))
         }
     }
 
