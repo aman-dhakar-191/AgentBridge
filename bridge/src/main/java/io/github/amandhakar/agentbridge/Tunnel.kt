@@ -53,9 +53,6 @@ class Tunnel(private val context: Context, private val port: Int) {
             BridgeState.tunnelStatus.value = "Connecting…"
             BridgeState.publicBase.value = if (named && host.isNotEmpty()) "https://$host" else null
             val cmd = mutableListOf(bin.absolutePath, "tunnel", "--no-autoupdate", "--protocol", "http2")
-            // A fixed address for cloudflared's private-network DNS proxy, which we don't use. Without it,
-            // cloudflared looks one up every 5 minutes and logs an error each time.
-            cmd += listOf("--dns-resolver-addrs", "1.1.1.1:53")
             if (named) cmd += "run" else cmd += listOf("--url", "http://127.0.0.1:$port")
             val started = System.currentTimeMillis()
             var checking = false
@@ -66,6 +63,10 @@ class Tunnel(private val context: Context, private val port: Int) {
                 // The phone's DNS servers, for cloudflared's own DNS client (see scripts/build-cloudflared.sh).
                 val dns = phoneDns()
                 if (dns.isNotEmpty()) pb.environment()["BRIDGE_DNS"] = dns.joinToString(",")
+                // A fixed address for cloudflared's private-network DNS proxy, which we don't use, so it stops
+                // looking one up every 5 minutes. Only "tunnel run" knows this setting: as a command-line flag on
+                // a quick tunnel it makes cloudflared print its help and exit, so it goes in the environment.
+                pb.environment()["TUNNEL_DNS_RESOLVER_ADDRS"] = "1.1.1.1:53"
                 val p = pb.start()
                 process = p
                 p.inputStream.bufferedReader().useLines { lines ->
