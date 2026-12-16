@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.2.0"
+    const val SDK_VERSION = "0.3.0"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
@@ -30,6 +30,12 @@ object AgentTools {
 
     /** Extra on [ACTION_EVENTS_CHANGED]: the package of the app that recorded the event. */
     const val EXTRA_PACKAGE = "io.github.amandhakar.agenttools.extra.PACKAGE"
+
+    /**
+     * Every tool gets this optional argument: the agent's reason for the call, kept in the activity log
+     * ([AgentActivityLog]). It is taken out of the arguments before the tool runs.
+     */
+    const val ARG_REASON = "reason"
 
     /** Listed under capabilities.experimental by apps whose events are on. */
     const val CAPABILITY_EVENTS = "agentEvents"
@@ -70,7 +76,7 @@ class AgentTool(
         put("name", name)
         if (title != null) put("title", title)
         put("description", description)
-        put("inputSchema", inputSchema)
+        put("inputSchema", withReason(inputSchema))
         put("annotations", JSONObject().apply {
             if (title != null) put("title", title)
             put("readOnlyHint", readOnly)
@@ -93,6 +99,21 @@ class ToolResult private constructor(val text: String, val structured: JSONObjec
         if (structured != null) put("structuredContent", structured)
         put("isError", isError)
     }
+}
+
+/** The schema with the optional "reason" argument added, unless the tool has its own. */
+internal fun withReason(schema: JSONObject): JSONObject {
+    val out = JSONObject(schema.toString())
+    val props = out.optJSONObject("properties") ?: JSONObject().also { out.put("properties", it) }
+    if (!props.has(AgentTools.ARG_REASON)) {
+        props.put(AgentTools.ARG_REASON, JSONObject().put("type", "string").put(
+            "description",
+            "Why you are making this call, in a few words, for the user's activity log on the phone " +
+                "(for example: \"the user asked me to call Nandani\"). Optional but please fill it in.",
+        ))
+    }
+    if (!out.has("type")) out.put("type", "object")
+    return out
 }
 
 /** Builds a JSON schema for a tool's arguments. */

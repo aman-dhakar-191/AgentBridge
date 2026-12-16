@@ -9,7 +9,8 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        minSdk = 29
+        // 26 so apps that still support Android 8 can use it.
+        minSdk = 26
         consumerProguardFiles("consumer-rules.pro")
     }
 

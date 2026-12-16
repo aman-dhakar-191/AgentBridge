@@ -31,13 +31,20 @@ internal object Callers {
         pkg
     }
 
-    fun certSha256(pm: PackageManager, pkg: String): String? = try {
-        val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo ?: return null
-        val signers = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
-        val certs = if (info.hasMultipleSigners()) signers.toList() else listOfNotNull(signers.lastOrNull())
-        certs.map { sha256(it.toByteArray()) }.sorted().joinToString(",").ifEmpty { null }
-    } catch (_: Exception) {
-        null
+    fun certSha256(pm: PackageManager, pkg: String): String? {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 28) {
+                @Suppress("DEPRECATION")
+                val sigs = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures ?: return null
+                return sigs.map { sha256(it.toByteArray()) }.sorted().joinToString(",").ifEmpty { null }
+            }
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo ?: return null
+            val signers = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+            val certs = if (info.hasMultipleSigners()) signers.toList() else listOfNotNull(signers.lastOrNull())
+            return certs.map { sha256(it.toByteArray()) }.sorted().joinToString(",").ifEmpty { null }
+        } catch (_: Exception) {
+            return null
+        }
     }
 
     private fun sha256(bytes: ByteArray): String =
