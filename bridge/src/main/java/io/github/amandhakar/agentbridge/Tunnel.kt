@@ -53,6 +53,9 @@ class Tunnel(private val context: Context, private val port: Int) {
             BridgeState.tunnelStatus.value = "Connecting…"
             BridgeState.publicBase.value = if (named && host.isNotEmpty()) "https://$host" else null
             val cmd = mutableListOf(bin.absolutePath, "tunnel", "--no-autoupdate", "--protocol", "http2")
+            // A fixed address for cloudflared's private-network DNS proxy, which we don't use. Without it,
+            // cloudflared looks one up every 5 minutes and logs an error each time.
+            cmd += listOf("--dns-resolver-addrs", "1.1.1.1:53")
             if (named) cmd += "run" else cmd += listOf("--url", "http://127.0.0.1:$port")
             val started = System.currentTimeMillis()
             var checking = false
@@ -60,6 +63,9 @@ class Tunnel(private val context: Context, private val port: Int) {
                 val pb = ProcessBuilder(cmd).redirectErrorStream(true)
                 pb.environment()["HOME"] = context.filesDir.absolutePath
                 if (named) pb.environment()["TUNNEL_TOKEN"] = token
+                // The phone's DNS servers, for cloudflared's own DNS client (see scripts/build-cloudflared.sh).
+                val dns = phoneDns()
+                if (dns.isNotEmpty()) pb.environment()["BRIDGE_DNS"] = dns.joinToString(",")
                 val p = pb.start()
                 process = p
                 p.inputStream.bufferedReader().useLines { lines ->
@@ -167,5 +173,14 @@ class Tunnel(private val context: Context, private val port: Int) {
 
     companion object {
         const val GIVE_UP_MS = 30L * 60 * 1000
+    }
+
+    private fun phoneDns(): List<String> = try {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        cm.getLinkProperties(cm.activeNetwork)?.dnsServers.orEmpty()
+            .mapNotNull { it.hostAddress?.substringBefore('%') }
+            .map { if (it.contains(':')) "[$it]:53" else "$it:53" }
+    } catch (_: Exception) {
+        emptyList()
     }
 }
