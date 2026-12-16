@@ -124,7 +124,10 @@ class Registry(context: Context) : ToolBackend {
     }
 
     suspend fun call(tool: RemoteTool, arguments: JSONObject): JSONObject = try {
-        client.callTool(tool.provider, tool.name, arguments)
+        // A tool that only reads gets a short wait, so a sleeping app gives a clear error instead of hanging. One
+        // that changes something may wait for the user's tap on the phone, but not past the tunnel's own limit.
+        val readOnly = tool.json.optJSONObject("annotations")?.optBoolean("readOnlyHint", false) == true
+        client.callTool(tool.provider, tool.name, arguments, if (readOnly) READ_CALL_TIMEOUT_MS else ACT_CALL_TIMEOUT_MS)
     } catch (e: AgentToolException) {
         McpHandler.errorResult(e.message ?: "The app refused the call")
     } catch (e: Exception) {
@@ -230,6 +233,12 @@ class Registry(context: Context) : ToolBackend {
     companion object {
         /** How long one app gets to say what tools it has before the list goes out without it. */
         const val APP_TIMEOUT_MS = 8_000L
+
+        /** How long a read-only tool call may take. */
+        const val READ_CALL_TIMEOUT_MS = 20_000L
+
+        /** How long any other call may take: under Cloudflare's 100-second limit, so the error reaches the agent. */
+        const val ACT_CALL_TIMEOUT_MS = 90_000L
 
         fun eventsUri(prefix: String) = "events://$prefix"
 

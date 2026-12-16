@@ -9,12 +9,20 @@ import android.os.Build
 import android.os.DeadObjectException
 import android.os.IBinder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** An app on the phone that offers tools. */
@@ -31,13 +39,20 @@ class AgentToolException(val code: Int, message: String) : Exception(message)
 
 /**
  * For agent apps: finds the apps that offer tools and talks to them.
- * Requests wait up to [timeoutMs], long enough for the user to answer the tool app's notification.
+ * Requests wait up to [timeoutMs] unless a call says otherwise, long enough for the user to answer the tool app's
+ * notification. A connection to an app stays open for [idleMs] after its latest request, so calls close together
+ * don't wake the app each time, then closes so the app can sleep.
  */
-class AgentToolClient(context: Context, private val timeoutMs: Long = 150_000) : Closeable {
+class AgentToolClient(
+    context: Context,
+    private val timeoutMs: Long = 150_000,
+    private val idleMs: Long = DEFAULT_IDLE_MS,
+) : Closeable {
     private val ctx = context.applicationContext
     private val ids = AtomicLong(1)
     private val lock = Mutex()
     private val connections = HashMap<ComponentName, Connection>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Every installed app with an exported tool service. Needs no permission and no network. */
     fun discover(): List<ToolProvider> {
@@ -61,14 +76,22 @@ class AgentToolClient(context: Context, private val timeoutMs: Long = 150_000) :
         }.sortedBy { it.label.lowercase() }
     }
 
-    /** Sends one JSON-RPC request and returns the whole response (with either "result" or "error"). */
-    suspend fun request(provider: ToolProvider, method: String, params: JSONObject = JSONObject()): JSONObject {
+    /**
+     * Sends one JSON-RPC request and returns the whole response (with either "result" or "error"). Throws
+     * [AgentToolException] with [JsonRpc.TIMEOUT] when the app doesn't answer within [waitMs].
+     */
+    suspend fun request(
+        provider: ToolProvider,
+        method: String,
+        params: JSONObject = JSONObject(),
+        waitMs: Long = timeoutMs,
+    ): JSONObject {
         val message = JsonRpc.request(ids.getAndIncrement(), method, params).toString()
         val raw = try {
-            send(provider, message)
+            send(provider, message, waitMs)
         } catch (_: DeadObjectException) {
             drop(provider.component)
-            send(provider, message)
+            send(provider, message, waitMs)
         }
         return JSONObject(raw)
     }
@@ -84,8 +107,8 @@ class AgentToolClient(context: Context, private val timeoutMs: Long = 150_000) :
         unwrap(request(provider, "tools/list")).optJSONArray("tools") ?: JSONArray()
 
     /** Returns the tool's result ({content, structuredContent?, isError}). Protocol errors are thrown. */
-    suspend fun callTool(provider: ToolProvider, name: String, arguments: JSONObject): JSONObject =
-        unwrap(request(provider, "tools/call", JSONObject().put("name", name).put("arguments", arguments)))
+    suspend fun callTool(provider: ToolProvider, name: String, arguments: JSONObject, waitMs: Long = timeoutMs): JSONObject =
+        unwrap(request(provider, "tools/call", JSONObject().put("name", name).put("arguments", arguments), waitMs))
 
     /** The app's recorded events after [afterId], oldest first. Throws when the app has events turned off. */
     suspend fun listEvents(provider: ToolProvider, afterId: Long = 0, limit: Int = 50): JSONArray =
@@ -99,32 +122,69 @@ class AgentToolClient(context: Context, private val timeoutMs: Long = 150_000) :
         return response.optJSONObject("result") ?: JSONObject()
     }
 
-    private suspend fun send(provider: ToolProvider, message: String): String {
-        val service = service(provider.component)
-        val reply = CompletableDeferred<String>()
-        service.handle(message, object : IAgentToolCallback.Stub() {
-            override fun onResponse(response: String?) {
-                reply.complete(response.orEmpty())
-            }
-        })
-        return withTimeout(timeoutMs) { reply.await() }
+    private suspend fun send(provider: ToolProvider, message: String, waitMs: Long): String {
+        val c = connection(provider.component)
+        c.inFlight.incrementAndGet()
+        try {
+            val service = c.service?.takeIf { it.asBinder().isBinderAlive }
+                ?: withTimeoutOrNull(BIND_TIMEOUT_MS) { c.ready.await() }
+                ?: run {
+                    drop(provider.component)
+                    throw AgentToolException(JsonRpc.TIMEOUT, "${provider.label} didn't start within ${BIND_TIMEOUT_MS / 1000} seconds.")
+                }
+            val reply = CompletableDeferred<String>()
+            service.handle(message, object : IAgentToolCallback.Stub() {
+                override fun onResponse(response: String?) {
+                    reply.complete(response.orEmpty())
+                }
+            })
+            return withTimeoutOrNull(waitMs) { reply.await() }
+                ?: throw AgentToolException(
+                    JsonRpc.TIMEOUT,
+                    "${provider.label} didn't answer within ${waitMs / 1000} seconds. It may be asleep or offline; try again.",
+                )
+        } finally {
+            c.inFlight.decrementAndGet()
+            c.lastUsed = System.currentTimeMillis()
+            scheduleIdleClose(provider.component, c)
+        }
     }
 
-    private suspend fun service(component: ComponentName): IAgentToolService = lock.withLock {
+    /** The open connection to [component], binding it if needed. */
+    private suspend fun connection(component: ComponentName): Connection = lock.withLock {
         connections[component]?.let { c ->
             val s = c.service
-            if (s != null && s.asBinder().isBinderAlive) return@withLock s
-            ctx.unbindService(c)
+            if (!c.ready.isCompleted || (s != null && s.asBinder().isBinderAlive)) return@withLock c
+            try { ctx.unbindService(c) } catch (_: Exception) {}
             connections.remove(component)
         }
         val c = Connection()
-        val bound = ctx.bindService(Intent().setComponent(component), c, Context.BIND_AUTO_CREATE)
+        // Include capabilities: while bound, the tool app shares the caller's network access, so a request made
+        // while the phone dozes doesn't hang on a blocked connection.
+        val flags = Context.BIND_AUTO_CREATE or
+            (if (Build.VERSION.SDK_INT >= 29) Context.BIND_INCLUDE_CAPABILITIES else 0)
+        val bound = ctx.bindService(Intent().setComponent(component), c, flags)
         if (!bound) {
             try { ctx.unbindService(c) } catch (_: Exception) {}
             throw AgentToolException(JsonRpc.INTERNAL_ERROR, "Couldn't connect to ${component.packageName}")
         }
         connections[component] = c
-        withTimeout(10_000) { c.ready.await() }
+        c
+    }
+
+    /** Closes the connection once it has had no request for [idleMs], so the tool app can go back to sleep. */
+    private fun scheduleIdleClose(component: ComponentName, c: Connection) {
+        c.idleJob?.cancel()
+        c.idleJob = scope.launch {
+            delay(idleMs)
+            lock.withLock {
+                val idle = c.inFlight.get() == 0 && System.currentTimeMillis() - c.lastUsed >= idleMs
+                if (idle && connections[component] === c) {
+                    connections.remove(component)
+                    try { ctx.unbindService(c) } catch (_: Exception) {}
+                }
+            }
+        }
     }
 
     private suspend fun drop(component: ComponentName) = lock.withLock {
@@ -132,13 +192,23 @@ class AgentToolClient(context: Context, private val timeoutMs: Long = 150_000) :
     }
 
     override fun close() {
+        scope.cancel()
         connections.values.forEach { try { ctx.unbindService(it) } catch (_: Exception) {} }
         connections.clear()
+    }
+
+    companion object {
+        /** How long a connection stays open after the latest request to it. */
+        const val DEFAULT_IDLE_MS = 5 * 60_000L
+        private const val BIND_TIMEOUT_MS = 10_000L
     }
 
     private class Connection : ServiceConnection {
         val ready = CompletableDeferred<IAgentToolService>()
         @Volatile var service: IAgentToolService? = null
+        val inFlight = AtomicInteger(0)
+        @Volatile var lastUsed = System.currentTimeMillis()
+        var idleJob: Job? = null
 
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val s = IAgentToolService.Stub.asInterface(binder)
