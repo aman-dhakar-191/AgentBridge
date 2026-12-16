@@ -5,7 +5,7 @@ import java.io.File
 
 /**
  * Runs cloudflared, which carries https requests from Cloudflare to the local server.
- *  - Quick tunnel (no account): a new random https://*.trycloudflare.com address each time it starts.
+ *  - Quick tunnel (no account): a new random trycloudflare.com address each time it starts.
  *  - Named tunnel (the user's own free Cloudflare account): the token from their dashboard, a fixed address.
  * Restarts cloudflared if it exits while the connector is on.
  */
