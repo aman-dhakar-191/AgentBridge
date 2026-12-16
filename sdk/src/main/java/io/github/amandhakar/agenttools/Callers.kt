@@ -32,6 +32,11 @@ internal object Callers {
     }
 
     fun certSha256(pm: PackageManager, pkg: String): String? = try {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            @Suppress("DEPRECATION")
+            val sigs = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES).signatures
+            return sigs?.map { sha256(it.toByteArray()) }?.sorted()?.joinToString(",")?.ifEmpty { null }
+        }
         val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo ?: return null
         val signers = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
         val certs = if (info.hasMultipleSigners()) signers.toList() else listOfNotNull(signers.lastOrNull())

@@ -23,6 +23,6 @@
             android:name="io.github.amandhakar.agenttools.AgentAccessActivity"
             android:exported="false"
             android:label="Agent access"
-            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+            android:theme="@style/AgentTools.Theme" />
     </application>
 </manifest>
