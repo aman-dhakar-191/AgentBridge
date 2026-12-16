@@ -100,12 +100,10 @@ abstract class AgentToolService : Service() {
                 Access.State.ALLOWED -> null
                 Access.State.DENIED ->
                     "The user didn't allow ${caller.label} to use $app. They can change this in $app's agent access screen."
-                Access.State.UNKNOWN -> when (Prompts.askAccess(this, caller, app)) {
-                    Prompts.Answer.YES -> null
-                    Prompts.Answer.NO -> "The user didn't allow ${caller.label} to use $app."
-                    Prompts.Answer.NO_ANSWER ->
-                        "$app asked the user on the phone to allow ${caller.label}, and got no answer in 2 minutes. Ask them to tap Allow, then try again."
-                    Prompts.Answer.CANT_ASK ->
+                Access.State.UNKNOWN -> when (Prompts.offerAccess(this, caller, app)) {
+                    Prompts.Offer.ASKED ->
+                        "$app is asking the user on the phone whether ${caller.label} may use it. Ask them to tap Allow in $app's notification, then try again."
+                    Prompts.Offer.CANT_ASK ->
                         "$app can't ask the user to allow ${caller.label} because its notifications are off. Turn them on for $app, then try again."
                 }
             }

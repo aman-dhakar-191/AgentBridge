@@ -24,31 +24,76 @@ internal object Prompts {
 
     private const val CHANNEL = "agent_tools_prompts"
     private const val TIMEOUT_MS = 120_000L
+    private const val ACCESS_ID_BASE = 0x5A6F0000
     private val ids = AtomicInteger(0x5A6E0000)
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
 
-    // One access question per caller at a time, however many calls arrive meanwhile.
-    private val accessQuestions = ConcurrentHashMap<String, CompletableDeferred<Answer>>()
+    // When each caller's access question was last shown, so calls close together don't post it again.
+    private val accessShown = ConcurrentHashMap<String, Long>()
 
-    suspend fun askAccess(ctx: Context, caller: Caller, appName: String): Answer {
-        val mine = CompletableDeferred<Answer>()
-        val existing = accessQuestions.putIfAbsent(caller.key, mine)
-        if (existing != null) return existing.await()
+    enum class Offer { ASKED, CANT_ASK }
+
+    /**
+     * Shows "Let [caller] use [appName]?" and returns at once, without waiting for the tap, so a caller is never
+     * held for minutes. The tap itself records the answer (in [PromptReceiver]); the caller tries again after.
+     */
+    fun offerAccess(ctx: Context, caller: Caller, appName: String): Offer {
+        if (!canNotify(ctx)) return Offer.CANT_ASK
+        val now = System.currentTimeMillis()
+        val last = accessShown[caller.key]
+        if (last != null && now - last < TIMEOUT_MS) return Offer.ASKED
+        val nm = ensureChannel(ctx)
+        val id = ACCESS_ID_BASE + (caller.key.hashCode() and 0xFFFF)
+        val text = "${caller.label} wants to use $appName's tools for an AI agent. You can remove it later in $appName."
+        val notification = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.agent_tools_ic)
+            .setContentTitle("Let ${caller.label} use $appName?")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .addAction(0, "Don't allow", accessIntent(ctx, id, caller, false))
+            .addAction(0, "Allow", accessIntent(ctx, id, caller, true))
+            .setDeleteIntent(dismissIntent(ctx, id, caller))
+            .build()
         try {
-            val answer = ask(
-                ctx,
-                title = "Let ${caller.label} use $appName?",
-                text = "${caller.label} wants to use $appName's tools for an AI agent. You can remove it later in $appName.",
-                yes = "Allow",
-                no = "Don't allow",
-            )
-            if (answer == Answer.YES) Access.set(ctx, caller, true)
-            if (answer == Answer.NO) Access.set(ctx, caller, false)
-            mine.complete(answer)
-            return answer
-        } finally {
-            accessQuestions.remove(caller.key)
+            nm.notify(id, notification)
+        } catch (_: SecurityException) {
+            return Offer.CANT_ASK
         }
+        accessShown[caller.key] = now
+        return Offer.ASKED
+    }
+
+    private fun accessIntent(ctx: Context, id: Int, caller: Caller, yes: Boolean): PendingIntent = PendingIntent.getBroadcast(
+        ctx,
+        id * 3 + if (yes) 1 else 0,
+        Intent(ctx, PromptReceiver::class.java)
+            .putExtra("id", id)
+            .putExtra("access", true)
+            .putExtra("yes", yes)
+            .putExtra("package", caller.packageName)
+            .putExtra("label", caller.label)
+            .putExtra("cert", caller.certSha256),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    /** Swiping the question away records nothing, so the next call asks again. */
+    private fun dismissIntent(ctx: Context, id: Int, caller: Caller): PendingIntent = PendingIntent.getBroadcast(
+        ctx,
+        id * 3 + 2,
+        Intent(ctx, PromptReceiver::class.java).putExtra("id", id).putExtra("dismissed", caller.key),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    internal fun answerAccess(ctx: Context, caller: Caller, yes: Boolean) {
+        Access.set(ctx, caller, yes)
+        accessShown.remove(caller.key)
+    }
+
+    internal fun forgetShown(key: String) {
+        accessShown.remove(key)
     }
 
     suspend fun confirm(ctx: Context, caller: Caller, appName: String, what: String): Answer = ask(
@@ -63,8 +108,7 @@ internal object Prompts {
         ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED &&
             NotificationManagerCompat.from(ctx).areNotificationsEnabled()
 
-    private suspend fun ask(ctx: Context, title: String, text: String, yes: String, no: String): Answer {
-        if (!canNotify(ctx)) return Answer.CANT_ASK
+    private fun ensureChannel(ctx: Context): NotificationManager {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
@@ -73,6 +117,12 @@ internal object Prompts {
                 },
             )
         }
+        return nm
+    }
+
+    private suspend fun ask(ctx: Context, title: String, text: String, yes: String, no: String): Answer {
+        if (!canNotify(ctx)) return Answer.CANT_ASK
+        val nm = ensureChannel(ctx)
         val id = ids.incrementAndGet()
         val deferred = CompletableDeferred<Boolean>()
         pending[id] = deferred
@@ -120,7 +170,18 @@ internal object Prompts {
 class PromptReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra("id", 0)
-        Prompts.answer(id, intent.getBooleanExtra("yes", false))
+        intent.getStringExtra("dismissed")?.let { Prompts.forgetShown(it); return }
+        if (intent.getBooleanExtra("access", false)) {
+            val caller = Caller(
+                packageName = intent.getStringExtra("package") ?: return,
+                label = intent.getStringExtra("label").orEmpty(),
+                certSha256 = intent.getStringExtra("cert").orEmpty(),
+                isSelf = false,
+            )
+            Prompts.answerAccess(context, caller, intent.getBooleanExtra("yes", false))
+        } else {
+            Prompts.answer(id, intent.getBooleanExtra("yes", false))
+        }
         context.getSystemService(android.app.NotificationManager::class.java).cancel(id)
     }
 }
