@@ -17,6 +17,58 @@ CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang
 
 mkdir -p "$(dirname "$OUT")"
 cd "$SRC"
+
+# Even with cgo, Go answers SRV and TXT lookups (edge discovery, feature flags) with its own DNS client, which reads
+# /etc/resolv.conf. Phones have none, so it asked [::1]:53 and failed ("Failed to fetch features", "Failed to refresh
+# DNS local resolver"). This gives that client real servers: the phone's own, which Agent Bridge passes in BRIDGE_DNS,
+# then Cloudflare's and Google's. Host lookups still go through Android's resolver (and its Private DNS setting).
+cat > cmd/cloudflared/android_dns.go <<'GO'
+//go:build android
+
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+func init() {
+	var servers []string
+	for _, s := range strings.Split(os.Getenv("BRIDGE_DNS"), ",") {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(s); err != nil {
+			s = net.JoinHostPort(s, "53")
+		}
+		servers = append(servers, s)
+	}
+	servers = append(servers, "1.1.1.1:53", "8.8.8.8:53")
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	var next uint32
+	net.DefaultResolver = &net.Resolver{
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			// Each retry goes to the next server, so one that doesn't answer is skipped.
+			i := atomic.AddUint32(&next, 1)
+			var last error
+			for k := 0; k < len(servers); k++ {
+				c, err := dialer.DialContext(ctx, network, servers[(int(i)+k)%len(servers)])
+				if err == nil {
+					return c, nil
+				}
+				last = err
+			}
+			return nil, last
+		},
+	}
+}
+GO
+
 MODFLAG=""
 [ -d vendor ] && MODFLAG="-mod=vendor"
 CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC" \
