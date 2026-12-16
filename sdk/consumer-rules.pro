@@ -1,0 +1,4 @@
+-keep class io.github.amandhakar.agenttools.IAgentToolService { *; }
+-keep class io.github.amandhakar.agenttools.IAgentToolService$* { *; }
+-keep class io.github.amandhakar.agenttools.IAgentToolCallback { *; }
+-keep class io.github.amandhakar.agenttools.IAgentToolCallback$* { *; }

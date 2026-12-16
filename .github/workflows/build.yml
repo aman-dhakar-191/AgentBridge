@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  push:
+    branches: [main, 'feat/**', 'ccr-*']
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARED_VERSION: "2026.11.2"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon :sdk:testDebugUnitTest :bridge:testDebugUnitTest
+
+      - name: Cache cloudflared
+        id: cf-cache
+        uses: actions/cache@v4
+        with:
+          path: bridge/src/main/jniLibs/arm64-v8a/libcloudflared.so
+          key: cloudflared-android-arm64-${{ env.CLOUDFLARED_VERSION }}-${{ hashFiles('scripts/build-cloudflared.sh') }}
+      - name: Get cloudflared source
+        if: steps.cf-cache.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --branch "$CLOUDFLARED_VERSION" https://github.com/cloudflare/cloudflared "$RUNNER_TEMP/cloudflared"
+      - uses: actions/setup-go@v5
+        if: steps.cf-cache.outputs.cache-hit != 'true'
+        with:
+          go-version-file: ${{ runner.temp }}/cloudflared/go.mod
+          cache: false
+      - name: Build cloudflared for Android
+        if: steps.cf-cache.outputs.cache-hit != 'true'
+        run: scripts/build-cloudflared.sh "$CLOUDFLARED_VERSION" "$RUNNER_TEMP/cloudflared"
+
+      - name: Release lint
+        run: ./gradlew --no-daemon :bridge:lintVitalRelease
+      - name: Build the SDK and the debug APK
+        run: ./gradlew --no-daemon :sdk:assembleRelease :bridge:assembleDebug
+      - name: Check cloudflared is in the APK
+        run: unzip -l bridge/build/outputs/apk/debug/bridge-debug.apk | grep lib/arm64-v8a/libcloudflared.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-bridge-debug-apk
+          path: bridge/build/outputs/apk/debug/*.apk
+          retention-days: 14

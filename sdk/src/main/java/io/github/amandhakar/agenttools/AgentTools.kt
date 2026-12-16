@@ -1,0 +1,112 @@
+package io.github.amandhakar.agenttools
+
+import android.content.Context
+import android.content.Intent
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Names every app and agent agree on. */
+object AgentTools {
+    /** Intent action of the exported service that serves an app's tools. */
+    const val ACTION_TOOL_SERVICE = "io.github.amandhakar.agenttools.TOOL_SERVICE"
+
+    /** Optional `<meta-data>` on that service: one line saying what the app's tools are for. */
+    const val META_DESCRIPTION = "io.github.amandhakar.agenttools.DESCRIPTION"
+
+    /** MCP protocol revision whose message shapes the SDK uses. */
+    const val PROTOCOL_VERSION = "2025-06-18"
+
+    const val SDK_VERSION = "0.1.0"
+
+    /** Opens the screen where the user sees and removes the agent apps allowed to use this app's tools. */
+    fun openAccessSettings(context: Context) {
+        context.startActivity(
+            Intent(context, AgentAccessActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    private val NAME = Regex("^[a-zA-Z0-9_-]{1,48}$")
+    internal fun checkName(name: String) =
+        require(NAME.matches(name)) { "Tool name '$name' must be 1-48 letters, digits, _ or -" }
+}
+
+/**
+ * One tool an app offers.
+ *
+ * @param readOnly true when the tool only reads. Shown to agents as a hint; it changes nothing on its own.
+ * @param confirm  set it for anything that changes something or reaches someone (a call, a message, a delete).
+ *                 Before [run], the app shows a notification with this text and runs the tool only on the user's tap.
+ */
+class AgentTool(
+    val name: String,
+    val description: String,
+    val inputSchema: JSONObject = schema { },
+    val title: String? = null,
+    val readOnly: Boolean = true,
+    val confirm: ((JSONObject) -> String)? = null,
+    val run: suspend (args: JSONObject) -> ToolResult,
+) {
+    init {
+        AgentTools.checkName(name)
+    }
+
+    internal fun toJson(): JSONObject = JSONObject().apply {
+        put("name", name)
+        if (title != null) put("title", title)
+        put("description", description)
+        put("inputSchema", inputSchema)
+        put("annotations", JSONObject().apply {
+            if (title != null) put("title", title)
+            put("readOnlyHint", readOnly)
+            put("destructiveHint", !readOnly)
+            put("openWorldHint", false)
+        })
+    }
+}
+
+/** What a tool returns: text for the model, plus the same data as JSON when there is some. */
+class ToolResult private constructor(val text: String, val structured: JSONObject?, val isError: Boolean) {
+    companion object {
+        fun text(text: String) = ToolResult(text, null, false)
+        fun json(data: JSONObject) = ToolResult(data.toString(2), data, false)
+        fun error(message: String) = ToolResult(message, null, true)
+    }
+
+    internal fun toJson(): JSONObject = JSONObject().apply {
+        put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+        if (structured != null) put("structuredContent", structured)
+        put("isError", isError)
+    }
+}
+
+/** Builds a JSON schema for a tool's arguments. */
+class SchemaBuilder {
+    private val props = JSONObject()
+    private val required = JSONArray()
+
+    fun string(name: String, description: String, required: Boolean = false) =
+        add(name, JSONObject().put("type", "string").put("description", description), required)
+
+    fun integer(name: String, description: String, required: Boolean = false, min: Int? = null, max: Int? = null) =
+        add(name, JSONObject().put("type", "integer").put("description", description).apply {
+            if (min != null) put("minimum", min)
+            if (max != null) put("maximum", max)
+        }, required)
+
+    fun boolean(name: String, description: String, required: Boolean = false) =
+        add(name, JSONObject().put("type", "boolean").put("description", description), required)
+
+    private fun add(name: String, prop: JSONObject, req: Boolean) {
+        props.put(name, prop)
+        if (req) required.put(name)
+    }
+
+    fun build(): JSONObject = JSONObject().apply {
+        put("type", "object")
+        put("properties", props)
+        if (required.length() > 0) put("required", required)
+        put("additionalProperties", false)
+    }
+}
+
+fun schema(block: SchemaBuilder.() -> Unit): JSONObject = SchemaBuilder().apply(block).build()

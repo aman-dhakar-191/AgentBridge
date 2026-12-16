@@ -1,0 +1,149 @@
+package io.github.amandhakar.agenttools
+
+import android.app.Service
+import android.content.Intent
+import android.os.Binder
+import android.os.IBinder
+import android.os.RemoteException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+
+/**
+ * Extend this in your app and declare it as an exported service with the [AgentTools.ACTION_TOOL_SERVICE] action.
+ * It speaks MCP's JSON-RPC messages (initialize, ping, tools/list, tools/call) over a binder.
+ *
+ * Every caller other than the app itself must first be allowed by the user, once, from a notification.
+ * A tool with [AgentTool.confirm] also asks the user before each run.
+ */
+abstract class AgentToolService : Service() {
+    /** The tools this app offers. Called for each request, so it may change with the app's settings. */
+    abstract fun tools(): List<AgentTool>
+
+    /** Name shown to agents and in the user's notifications. Defaults to the app's label. */
+    open fun serverName(): String = applicationInfo.loadLabel(packageManager).toString()
+
+    /** Optional hints for the agent on how to use these tools. */
+    open fun instructions(): String? = null
+
+    open fun serverVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+    } catch (_: Exception) {
+        "0"
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val binder = object : IAgentToolService.Stub() {
+        override fun handle(request: String?, callback: IAgentToolCallback?) {
+            val uid = Binder.getCallingUid()
+            scope.launch {
+                val response = try {
+                    process(uid, request.orEmpty())
+                } catch (e: Throwable) {
+                    JsonRpc.error(null, JsonRpc.INTERNAL_ERROR, e.message ?: e.javaClass.simpleName)
+                }
+                try {
+                    callback?.onResponse(response?.toString().orEmpty())
+                } catch (_: RemoteException) {
+                    // The caller went away.
+                }
+            }
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private suspend fun process(uid: Int, raw: String): JSONObject? {
+        val req = try {
+            JSONObject(raw)
+        } catch (_: JSONException) {
+            return JsonRpc.error(null, JsonRpc.PARSE_ERROR, "Request is not JSON")
+        }
+        val id = req.opt("id")
+        val method = req.optString("method")
+        if (!req.has("id")) return null // a notification, such as notifications/initialized
+        val params = req.optJSONObject("params") ?: JSONObject()
+
+        val caller = Callers.identify(this, uid)
+            ?: return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "${serverName()} can't tell which app is calling")
+        val app = serverName()
+        if (!caller.isSelf) {
+            when (Access.state(this, caller)) {
+                Access.State.ALLOWED -> Unit
+                Access.State.DENIED -> return JsonRpc.error(
+                    id, JsonRpc.NOT_ALLOWED,
+                    "The user didn't allow ${caller.label} to use $app. They can change this in $app's agent access screen.",
+                )
+                Access.State.UNKNOWN -> when (Prompts.askAccess(this, caller, app)) {
+                    Prompts.Answer.YES -> Unit
+                    Prompts.Answer.NO -> return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "The user didn't allow ${caller.label} to use $app.")
+                    Prompts.Answer.NO_ANSWER -> return JsonRpc.error(
+                        id, JsonRpc.NOT_ALLOWED,
+                        "$app asked the user on the phone to allow ${caller.label}, and got no answer in 2 minutes. Ask them to tap Allow, then try again.",
+                    )
+                    Prompts.Answer.CANT_ASK -> return JsonRpc.error(
+                        id, JsonRpc.NOT_ALLOWED,
+                        "$app can't ask the user to allow ${caller.label} because its notifications are off. Turn them on for $app, then try again.",
+                    )
+                }
+            }
+        }
+
+        return when (method) {
+            "initialize" -> JsonRpc.result(id, JSONObject().apply {
+                put("protocolVersion", AgentTools.PROTOCOL_VERSION)
+                put("capabilities", JSONObject().put("tools", JSONObject()))
+                put("serverInfo", JSONObject().put("name", app).put("version", serverVersion()))
+                instructions()?.let { put("instructions", it) }
+            })
+            "ping" -> JsonRpc.result(id, JSONObject())
+            "tools/list" -> JsonRpc.result(id, JSONObject().put("tools", JSONArray().apply {
+                tools().forEach { put(it.toJson()) }
+            }))
+            "tools/call" -> callTool(id, caller, app, params)
+            else -> JsonRpc.error(id, JsonRpc.METHOD_NOT_FOUND, "Unknown method $method")
+        }
+    }
+
+    private suspend fun callTool(id: Any?, caller: Caller, app: String, params: JSONObject): JSONObject {
+        val name = params.optString("name")
+        val tool = tools().firstOrNull { it.name == name }
+            ?: return JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "$app has no tool named '$name'")
+        val args = params.optJSONObject("arguments") ?: JSONObject()
+        val confirm = tool.confirm
+        if (confirm != null && !caller.isSelf) {
+            val what = try {
+                confirm(args)
+            } catch (e: Exception) {
+                return JsonRpc.result(id, ToolResult.error(e.message ?: "Invalid arguments").toJson())
+            }
+            when (Prompts.confirm(this, caller, app, what)) {
+                Prompts.Answer.YES -> Unit
+                Prompts.Answer.NO -> return JsonRpc.result(id, ToolResult.error("The user cancelled this on the phone.").toJson())
+                Prompts.Answer.NO_ANSWER -> return JsonRpc.result(id, ToolResult.error("The user didn't confirm this on the phone within 2 minutes, so nothing was done.").toJson())
+                Prompts.Answer.CANT_ASK -> return JsonRpc.result(id, ToolResult.error("$app can't ask the user to confirm because its notifications are off, so nothing was done.").toJson())
+            }
+        }
+        val result = try {
+            tool.run(args)
+        } catch (e: IllegalArgumentException) {
+            ToolResult.error(e.message ?: "Invalid arguments")
+        } catch (e: SecurityException) {
+            ToolResult.error("$app doesn't have the Android permission this needs: ${e.message}")
+        } catch (e: Exception) {
+            ToolResult.error("${e.javaClass.simpleName}: ${e.message}")
+        }
+        return JsonRpc.result(id, result.toJson())
+    }
+}

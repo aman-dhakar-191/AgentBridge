@@ -1,0 +1,104 @@
+# Agent Tools SDK and Agent Bridge: design
+
+## Goal
+
+Any app on an Android phone can offer **tools** (search my contacts, call a number), and any **agent app** on the
+same phone can find and call them, with the user deciding who may call what. Until an agent app (for example the
+Claude app) supports this natively, **Agent Bridge** carries the tools to Claude as one remote MCP connector.
+
+```
+Claude (cloud) ──https──> Cloudflare tunnel ──> Agent Bridge (MCP server on 127.0.0.1)
+                                                    │  binder (MCP JSON-RPC messages)
+                                                    ├──> Contacts  (AgentToolService)
+                                                    └──> any other app with the SDK
+```
+
+## Why not Android AppFunctions
+
+Google's AppFunctions (`androidx.appfunctions`, platform API `android.app.appfunctions`) covers the same idea, but
+as of December 2026 it doesn't fit:
+
+- **Callers:** discovering and calling another app's AppFunctions needs `EXECUTE_APP_FUNCTIONS`, which Android's
+  own docs call privileged and grant "only to authorized system assistants". A store-installed agent app such as
+  Agent Bridge, or the Claude app, can't hold it. Source: developer.android.com/ai/appfunctions (FAQ).
+- **Android version:** Android 16 (API 36) and up only.
+
+**Decision:** keep a separate, small SDK that works on Android 10+ for any caller the user approves, and use MCP's
+message shapes so it maps one-to-one onto MCP and, later, onto AppFunctions. If AppFunctions opens to third-party
+agents, an app can expose the same tools both ways (an adapter in the SDK), and nothing changes for agents that
+already speak this protocol.
+
+## Protocol
+
+- **Discovery:** an app declares an exported service with the intent action
+  `io.github.amandhakar.agenttools.TOOL_SERVICE` (optional `<meta-data>` `io.github.amandhakar.agenttools.DESCRIPTION`).
+  Agents find all of them with one `PackageManager.queryIntentServices` call. The SDK's manifest adds the matching
+  `<queries>` entry for Android 11+ package visibility.
+- **Transport:** one AIDL method, `oneway handle(String request, IAgentToolCallback callback)`. The request and the
+  response are MCP JSON-RPC messages (protocol revision 2025-06-18): `initialize`, `ping`, `tools/list`,
+  `tools/call`. Notifications (no `id`) get an empty response.
+- **Tool shape:** exactly MCP's: `name`, `title`, `description`, `inputSchema` (JSON Schema),
+  `annotations.readOnlyHint/destructiveHint`; results are `{content:[{type:"text",...}], structuredContent?, isError}`.
+
+## Who may call what
+
+- **Per-caller approval, in the tool app.** The first time an app calls, the tool app (not the caller) shows a
+  notification: "Let Agent Bridge use Contacts?" with Allow / Don't allow. The approval is stored in the tool app,
+  pinned to the caller's package name **and signing certificate**, so a look-alike app can't reuse it. Apps with a
+  shared user id are refused. The user sees and removes approvals in `AgentAccessActivity`
+  (`AgentTools.openAccessSettings(context)`).
+- **Confirm before acting.** A tool with `confirm = { args -> "Call Ravi (+91 …) now?" }` shows a notification
+  before every run and does nothing unless the user taps "Do it" within 2 minutes. Use it for anything that changes
+  something or reaches someone.
+- The notification receiver isn't exported, so no app can answer for the user.
+- **What an app exposes is its own choice.** Lumora's Private Space is never exposed: Lumora has no tools in this
+  version, and any future Lumora tools must not read Private Space.
+
+## Agent Bridge
+
+- **Apps tab:** every app that offers tools, with its tools or the reason it can't be reached (for example, the
+  user hasn't allowed it yet).
+- **Console tab:** pick any tool, edit its JSON arguments, run it, see the raw result. This is the test agent: it
+  goes through exactly the same SDK path as Claude's calls.
+- **Connector tab:** a foreground service runs
+  - an MCP server (Streamable HTTP, JSON responses, no server-sent stream) on `127.0.0.1:8765` only, and
+  - `cloudflared`, built from Cloudflare's source for Android in CI and shipped inside the APK.
+  The connector URL is `https://<tunnel>/mcp/<secret>`. The secret is 24 random bytes; anyone with the URL can call
+  the tools the user allowed, so it can be regenerated. `Authorization: Bearer <secret>` on `/mcp` works too.
+  Tool names are `<app>__<tool>` (for example `contacts__search_contacts`).
+- **Quick tunnel** (default, no account): the address changes every time the connector starts, so the connector in
+  Claude must be edited after each restart. **Named tunnel** (free Cloudflare account plus a domain on Cloudflare):
+  paste the tunnel token and hostname for a fixed URL.
+
+## Using the SDK in an app
+
+```kotlin
+// settings.gradle.kts: repositories { maven("https://jitpack.io") }
+implementation("com.github.aman-dhakar-191.AgentBridge:sdk:v0.1.0")
+```
+
+```kotlin
+class MyTools : AgentToolService() {
+    override fun tools() = listOf(
+        AgentTool(
+            name = "search_notes",
+            description = "Finds notes whose title or text contains the query.",
+            inputSchema = schema { string("query", "Words to look for", required = true) },
+        ) { args -> ToolResult.json(search(args.getString("query"))) },
+    )
+}
+```
+
+```xml
+<service android:name=".MyTools" android:exported="true">
+    <intent-filter><action android:name="io.github.amandhakar.agenttools.TOOL_SERVICE" /></intent-filter>
+    <meta-data android:name="io.github.amandhakar.agenttools.DESCRIPTION" android:value="Notes: search and read" />
+</service>
+```
+
+## Known limits
+
+- Built and unit-tested in CI only so far; not yet run on a phone.
+- The phone must be on and online for Claude to reach it, and the connector uses some battery.
+- `cloudflared` is about 35 MB, so the APK is large.
+- A tool call that waits for the user's tap can take up to 2 minutes; agents may time out sooner.

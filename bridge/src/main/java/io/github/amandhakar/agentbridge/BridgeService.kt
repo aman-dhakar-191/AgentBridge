@@ -1,0 +1,131 @@
+package io.github.amandhakar.agentbridge
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.runBlocking
+import java.security.MessageDigest
+
+/** Keeps the local MCP server and the tunnel running while the connector is on. */
+class BridgeService : Service() {
+    companion object {
+        const val CHANNEL = "connector"
+        const val PORT = 8765
+        private const val NOTIFICATION_ID = 1
+        private const val ACTION_STOP = "stop"
+
+        fun start(ctx: Context) {
+            Prefs(ctx).wantOn = true
+            ctx.startForegroundService(Intent(ctx, BridgeService::class.java))
+        }
+
+        fun stop(ctx: Context) {
+            Prefs(ctx).wantOn = false
+            ctx.stopService(Intent(ctx, BridgeService::class.java))
+        }
+
+        /** The full connector URL to paste into Claude, or null until the tunnel has an address. */
+        fun connectorUrl(ctx: Context, base: String?): String? = base?.let { "$it/mcp/${Prefs(ctx).secret}" }
+    }
+
+    private var server: HttpServer? = null
+    private var tunnel: Tunnel? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            Prefs(this).wantOn = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val n = notification()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, n)
+        }
+        startAll()
+        return START_STICKY
+    }
+
+    private fun startAll() {
+        if (server == null) {
+            val registry = (application as BridgeApp).registry
+            val handler = McpHandler(registry, BuildConfig.VERSION_NAME) { name, ok -> BridgeState.recordCall(name, ok) }
+            val prefs = Prefs(this)
+            val s = HttpServer(PORT) { req -> route(req, handler, prefs.secret) }
+            try {
+                s.start()
+                server = s
+                BridgeState.serverOn.value = true
+            } catch (e: Exception) {
+                BridgeState.tunnelStatus.value = "Couldn't start the local server: ${e.message}"
+                return
+            }
+        }
+        if (tunnel == null) {
+            val prefs = Prefs(this)
+            tunnel = Tunnel(this, PORT).also { it.start(prefs.tunnelToken, prefs.tunnelHost) }
+        }
+        if (wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AgentBridge:connector")
+                .apply { setReferenceCounted(false); acquire() }
+        }
+    }
+
+    private fun route(req: HttpServer.Request, handler: McpHandler, secret: String): HttpServer.Response {
+        if (req.path == "/" || req.path == "/health") return HttpServer.Response.text(200, "Agent Bridge is on")
+        val bearer = req.headers["authorization"]?.removePrefix("Bearer ")?.trim()
+        val authorized = same(req.path, "/mcp/$secret") || (req.path == "/mcp" && bearer != null && same(bearer, secret))
+        if (!authorized) return HttpServer.Response.text(404, "Not found")
+        return when (req.method) {
+            "POST" -> {
+                val out = runBlocking { handler.handle(String(req.body, Charsets.UTF_8)) }
+                if (out == null) HttpServer.Response(202) else HttpServer.Response.json(out)
+            }
+            // No server-to-client stream: MCP lets a server answer GET with 405.
+            "GET", "DELETE" -> HttpServer.Response(405, headers = mapOf("Allow" to "POST"))
+            else -> HttpServer.Response(405, headers = mapOf("Allow" to "POST"))
+        }
+    }
+
+    private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
+
+    private fun notification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, BridgeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Connector is on")
+            .setContentText("Your AI agent can reach apps on this phone that you allowed.")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .addAction(0, "Turn off", stop)
+            .build()
+    }
+
+    override fun onDestroy() {
+        tunnel?.stop()
+        tunnel = null
+        server?.stop()
+        server = null
+        BridgeState.serverOn.value = false
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        super.onDestroy()
+    }
+}

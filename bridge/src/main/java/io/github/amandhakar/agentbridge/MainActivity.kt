@@ -1,0 +1,357 @@
+package io.github.amandhakar.agentbridge
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.text.DateFormat
+import java.util.Date
+
+class MainActivity : ComponentActivity() {
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        val registry = (application as BridgeApp).registry
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val colors = when {
+                Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(this)
+                Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(this)
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            MaterialTheme(colorScheme = colors) { BridgeScreen(registry) }
+        }
+    }
+}
+
+@Composable
+private fun BridgeScreen(registry: Registry) {
+    var tab by remember { mutableIntStateOf(0) }
+    Scaffold(
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Home, null) }, label = { Text("Apps") })
+                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.PlayArrow, null) }, label = { Text("Console") })
+                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Share, null) }, label = { Text("Connector") })
+            }
+        },
+    ) { pad ->
+        Column(
+            Modifier.fillMaxSize().padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            when (tab) {
+                0 -> AppsTab(registry)
+                1 -> ConsoleTab(registry)
+                else -> ConnectorTab()
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppsTab(registry: Registry) {
+    val status by registry.status.collectAsStateWithLifecycle()
+    var loading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun refresh() {
+        loading = true
+        scope.launch {
+            withContext(Dispatchers.IO) { registry.refresh() }
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) { refresh() }
+
+    Text("Apps that offer tools", style = MaterialTheme.typography.titleLarge)
+    Text(
+        "The first time, each app asks you in a notification whether Agent Bridge may use it.",
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = { refresh() }, enabled = !loading) { Text("Refresh") }
+        if (loading) {
+            Spacer(Modifier.width(12.dp))
+            CircularProgressIndicator(Modifier.height(24.dp).width(24.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Waiting for the apps…")
+        }
+    }
+    if (status.isEmpty() && !loading) {
+        Text("No app on this phone offers tools yet. Apps add them with the Agent Tools SDK.")
+    }
+    for (s in status) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(s.provider.label, style = MaterialTheme.typography.titleMedium)
+                s.provider.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (s.error != null) {
+                    Text(s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+                for (t in s.tools) {
+                    HorizontalDivider()
+                    Text(t.publicName, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
+                    Text(t.description, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+/** A JSON skeleton of a tool's arguments, so the console starts with something to edit. */
+internal fun argsSkeleton(schema: JSONObject): String {
+    val props = schema.optJSONObject("properties") ?: return "{}"
+    val out = JSONObject()
+    for (k in props.keys()) {
+        val p = props.optJSONObject(k) ?: continue
+        out.put(k, when (p.optString("type")) {
+            "integer", "number" -> p.optInt("minimum", 1)
+            "boolean" -> false
+            else -> ""
+        })
+    }
+    return out.toString(2)
+}
+
+@Composable
+private fun ConsoleTab(registry: Registry) {
+    val status by registry.status.collectAsStateWithLifecycle()
+    val tools = status.flatMap { it.tools }
+    var selected by remember { mutableStateOf<RemoteTool?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var args by remember { mutableStateOf("{}") }
+    var result by remember { mutableStateOf("") }
+    var running by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { if (status.isEmpty()) withContext(Dispatchers.IO) { registry.refresh() } }
+
+    Text("Test console", style = MaterialTheme.typography.titleLarge)
+    Text("Call any tool by hand, the same way an agent would.", style = MaterialTheme.typography.bodyMedium)
+    Column {
+        OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(selected?.publicName ?: if (tools.isEmpty()) "No tools found (see Apps)" else "Pick a tool")
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            for (t in tools) {
+                DropdownMenuItem(
+                    text = { Text(t.publicName, fontFamily = FontFamily.Monospace) },
+                    onClick = {
+                        selected = t
+                        args = argsSkeleton(t.inputSchema)
+                        result = ""
+                        menu = false
+                    },
+                )
+            }
+        }
+    }
+    selected?.let { Text(it.description, style = MaterialTheme.typography.bodySmall) }
+    OutlinedTextField(
+        value = args,
+        onValueChange = { args = it },
+        label = { Text("Arguments (JSON)") },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        modifier = Modifier.fillMaxWidth(),
+        minLines = 4,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            enabled = selected != null && !running,
+            onClick = {
+                val tool = selected ?: return@Button
+                val parsed = try { JSONObject(args.ifBlank { "{}" }) } catch (e: Exception) {
+                    result = "Arguments aren't valid JSON: ${e.message}"
+                    return@Button
+                }
+                running = true
+                result = ""
+                scope.launch {
+                    val started = System.currentTimeMillis()
+                    val r = withContext(Dispatchers.IO) { registry.call(tool, parsed) }
+                    val ms = System.currentTimeMillis() - started
+                    result = (if (r.optBoolean("isError")) "Error" else "OK") + " in $ms ms\n\n" + r.toString(2)
+                    running = false
+                }
+            },
+        ) { Text("Run") }
+        if (running) {
+            Spacer(Modifier.width(12.dp))
+            Text("Running. If the app asks in a notification, answer it.")
+        }
+    }
+    if (result.isNotEmpty()) {
+        Card(Modifier.fillMaxWidth()) {
+            SelectionContainer {
+                Text(result, Modifier.padding(12.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectorTab() {
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    val serverOn by BridgeState.serverOn.collectAsStateWithLifecycle()
+    val tunnel by BridgeState.tunnelStatus.collectAsStateWithLifecycle()
+    val base by BridgeState.publicBase.collectAsStateWithLifecycle()
+    val calls by BridgeState.calls.collectAsStateWithLifecycle()
+    val log by BridgeState.tunnelLog.collectAsStateWithLifecycle()
+    var on by remember { mutableStateOf(prefs.wantOn) }
+    var secretVersion by remember { mutableIntStateOf(0) }
+    var token by remember { mutableStateOf(prefs.tunnelToken) }
+    var host by remember { mutableStateOf(prefs.tunnelHost) }
+    var showLog by remember { mutableStateOf(false) }
+
+    Text("Connector for Claude", style = MaterialTheme.typography.titleLarge)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Connector on", Modifier.weight(1f))
+        Switch(checked = on, onCheckedChange = {
+            on = it
+            if (it) BridgeService.start(ctx) else BridgeService.stop(ctx)
+        })
+    }
+    Text("Local server: " + if (serverOn) "on (127.0.0.1:${BridgeService.PORT})" else "off")
+    Text("Tunnel: $tunnel")
+
+    val url = remember(base, secretVersion) { BridgeService.connectorUrl(ctx, base) }
+    if (url != null) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Connector URL", fontWeight = FontWeight.Medium)
+                SelectionContainer { Text(url, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+                Button(onClick = {
+                    ctx.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Connector URL", url))
+                }) { Text("Copy") }
+                Text(
+                    "Keep it private: anyone with this URL can use the tools you allowed. " +
+                        if (prefs.tunnelToken.isEmpty()) "Without your own tunnel, the address changes each time the connector starts." else "",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+    Text("Add it to Claude", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "1. In Claude, open Settings, then Connectors.\n" +
+            "2. Choose Add custom connector, name it Agent Bridge and paste the URL.\n" +
+            "3. Ask Claude something like \"find my contact Ravi\".",
+    )
+    OutlinedButton(onClick = {
+        prefs.newSecret()
+        secretVersion++
+    }) { Text("Make a new URL secret") }
+
+    val pm = ctx.getSystemService(PowerManager::class.java)
+    if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+        OutlinedButton(onClick = {
+            ctx.startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")),
+            )
+        }) { Text("Keep running with the screen off") }
+    }
+
+    HorizontalDivider()
+    Text("Fixed address (optional)", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "With a free Cloudflare account and a domain on it, create a tunnel that points to http://127.0.0.1:${BridgeService.PORT}, " +
+            "then paste its token and hostname here. The URL then stays the same.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    OutlinedTextField(
+        token, { token = it }, label = { Text("Tunnel token") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(host, { host = it }, label = { Text("Hostname, e.g. phone.example.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    Button(onClick = {
+        prefs.tunnelToken = token
+        prefs.tunnelHost = host
+        if (on) {
+            BridgeService.stop(ctx)
+            BridgeService.start(ctx)
+        }
+    }) { Text("Save") }
+
+    HorizontalDivider()
+    Text("Recent calls", style = MaterialTheme.typography.titleMedium)
+    if (calls.isEmpty()) Text("None yet.")
+    val fmt = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    for (c in calls.take(20)) {
+        Text("${fmt.format(Date(c.at))}  ${if (c.ok) "OK" else "Error"}  ${c.tool}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+    }
+    TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide tunnel log" else "Show tunnel log") }
+    if (showLog) {
+        SelectionContainer {
+            Text(log.takeLast(60).joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

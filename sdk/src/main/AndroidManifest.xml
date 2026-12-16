@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The tool app asks the user (allow a caller, confirm an action) with a notification. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Lets an agent app see the apps that offer tools (Android 11+ package visibility). -->
+    <queries>
+        <intent>
+            <action android:name="io.github.amandhakar.agenttools.TOOL_SERVICE" />
+        </intent>
+    </queries>
+
+    <application>
+        <receiver
+            android:name="io.github.amandhakar.agenttools.PromptReceiver"
+            android:exported="false" />
+        <activity
+            android:name="io.github.amandhakar.agenttools.AgentAccessActivity"
+            android:exported="false"
+            android:label="Agent access"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
+    </application>
+</manifest>

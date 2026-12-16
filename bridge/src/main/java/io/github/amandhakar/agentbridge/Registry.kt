@@ -1,0 +1,119 @@
+package io.github.amandhakar.agentbridge
+
+import android.content.Context
+import io.github.amandhakar.agenttools.AgentToolClient
+import io.github.amandhakar.agenttools.AgentToolException
+import io.github.amandhakar.agenttools.ToolProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One tool as the bridge shows it: [publicName] is "<app>__<tool>". */
+data class RemoteTool(
+    val provider: ToolProvider,
+    val publicName: String,
+    val name: String,
+    val description: String,
+    val inputSchema: JSONObject,
+    val json: JSONObject,
+)
+
+data class ProviderStatus(val provider: ToolProvider, val prefix: String, val tools: List<RemoteTool>, val error: String?)
+
+/** Finds the apps that offer tools, keeps their tool lists, and routes calls to them. */
+class Registry(context: Context) : ToolBackend {
+    private val client = AgentToolClient(context)
+    private val lock = Mutex()
+    private val _status = MutableStateFlow<List<ProviderStatus>>(emptyList())
+    val status: StateFlow<List<ProviderStatus>> = _status
+
+    @Volatile private var byName: Map<String, RemoteTool> = emptyMap()
+
+    fun discover(): List<ToolProvider> = client.discover()
+
+    suspend fun refresh(): List<ProviderStatus> = lock.withLock {
+        val providers = client.discover()
+        val prefixes = prefixes(providers)
+        val statuses = coroutineScope {
+            providers.map { p ->
+                async {
+                    val prefix = prefixes.getValue(p)
+                    try {
+                        client.initialize(p)
+                        val arr = client.listTools(p)
+                        val tools = (0 until arr.length()).mapNotNull { i ->
+                            val t = arr.optJSONObject(i) ?: return@mapNotNull null
+                            val name = t.optString("name").ifEmpty { return@mapNotNull null }
+                            RemoteTool(
+                                provider = p,
+                                publicName = "${prefix}__$name".take(64),
+                                name = name,
+                                description = t.optString("description"),
+                                inputSchema = t.optJSONObject("inputSchema") ?: JSONObject().put("type", "object"),
+                                json = t,
+                            )
+                        }
+                        ProviderStatus(p, prefix, tools, null)
+                    } catch (e: AgentToolException) {
+                        ProviderStatus(p, prefix, emptyList(), e.message)
+                    } catch (e: Exception) {
+                        ProviderStatus(p, prefix, emptyList(), "${e.javaClass.simpleName}: ${e.message}")
+                    }
+                }
+            }.awaitAll()
+        }
+        byName = statuses.flatMap { it.tools }.associateBy { it.publicName }
+        _status.value = statuses
+        statuses
+    }
+
+    fun allTools(): List<RemoteTool> = byName.values.sortedBy { it.publicName }
+
+    override suspend fun listTools(): JSONArray {
+        refresh()
+        val out = JSONArray()
+        for (t in allTools()) {
+            val o = JSONObject(t.json.toString())
+            o.put("name", t.publicName)
+            o.put("description", "[${t.provider.label}] ${t.description}")
+            out.put(o)
+        }
+        return out
+    }
+
+    override suspend fun callTool(name: String, arguments: JSONObject): JSONObject {
+        val tool = byName[name] ?: run { refresh(); byName[name] }
+            ?: return McpHandler.errorResult("No tool named $name on this phone. List the tools again.")
+        return call(tool, arguments)
+    }
+
+    suspend fun call(tool: RemoteTool, arguments: JSONObject): JSONObject = try {
+        client.callTool(tool.provider, tool.name, arguments)
+    } catch (e: AgentToolException) {
+        McpHandler.errorResult(e.message ?: "The app refused the call")
+    } catch (e: Exception) {
+        McpHandler.errorResult("${tool.provider.label} didn't answer: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
+    }
+
+    companion object {
+        /** Short, unique, tool-name-safe prefix per app, from its label: "Contacts" -> "contacts". */
+        fun prefixes(providers: List<ToolProvider>): Map<ToolProvider, String> {
+            val used = HashSet<String>()
+            return providers.associateWith { p ->
+                val base = p.label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(14)
+                    .ifEmpty { p.packageName.substringAfterLast('.').lowercase().replace(Regex("[^a-z0-9]+"), "_").take(14) }
+                    .ifEmpty { "app" }
+                var name = base
+                var n = 2
+                while (!used.add(name)) name = "${base}${n++}"
+                name
+            }
+        }
+    }
+}

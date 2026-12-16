@@ -1,0 +1,6 @@
+# JitPack builds only the SDK library, so other apps can depend on it:
+#   implementation("com.github.aman-dhakar-191.AgentBridge:sdk:<tag>")
+jdk:
+  - openjdk17
+install:
+  - ./gradlew :sdk:publishReleasePublicationToMavenLocal -PsdkVersion=$VERSION
