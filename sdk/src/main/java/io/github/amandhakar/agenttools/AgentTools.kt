@@ -16,7 +16,13 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.1.0"
+    const val SDK_VERSION = "0.2.0"
+
+    /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
+    const val METHOD_EVENTS = "events/list"
+
+    /** Listed under capabilities.experimental by apps whose events are on. */
+    const val CAPABILITY_EVENTS = "agentEvents"
 
     /** Opens the screen where the user sees and removes the agent apps allowed to use this app's tools. */
     fun openAccessSettings(context: Context) {

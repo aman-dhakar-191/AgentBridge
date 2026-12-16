@@ -22,6 +22,11 @@ class McpHandler(
     companion object {
         val SUPPORTED_VERSIONS = listOf("2025-06-18", "2025-03-26", "2024-11-05")
 
+        fun jsonResult(data: JSONObject): JSONObject = JSONObject()
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", data.toString(2))))
+            .put("structuredContent", data)
+            .put("isError", false)
+
         fun errorResult(message: String): JSONObject = JSONObject()
             .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", message)))
             .put("isError", true)
@@ -68,7 +73,8 @@ class McpHandler(
                         "instructions",
                         "Tools from apps on the user's Android phone. Each tool name starts with the app's name. " +
                             "Tools that change something or reach someone ask the user to confirm on the phone first, " +
-                            "so a call can wait up to 2 minutes for their tap.",
+                            "so a call can wait up to 2 minutes for their tap. bridge__get_events returns things apps recorded, " +
+                            "such as missed calls; after reading them, pass its cursor to bridge__mark_events_seen.",
                     ))
             }
             "ping" -> JsonRpc.result(id, JSONObject())

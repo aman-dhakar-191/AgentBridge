@@ -34,6 +34,12 @@ abstract class AgentToolService : Service() {
      */
     open fun isEnabled(): Boolean = true
 
+    /**
+     * Return true while the user has turned on events for agents in your app. Agent apps can then read what you
+     * record with [AgentEvents.record]. Off by default.
+     */
+    open fun eventsEnabled(): Boolean = false
+
     /** Optional hints for the agent on how to use these tools. */
     open fun instructions(): String? = null
 
@@ -112,7 +118,9 @@ abstract class AgentToolService : Service() {
         return when (method) {
             "initialize" -> JsonRpc.result(id, JSONObject().apply {
                 put("protocolVersion", AgentTools.PROTOCOL_VERSION)
-                put("capabilities", JSONObject().put("tools", JSONObject()))
+                put("capabilities", JSONObject().put("tools", JSONObject()).apply {
+                    if (eventsEnabled()) put("experimental", JSONObject().put(AgentTools.CAPABILITY_EVENTS, JSONObject()))
+                })
                 put("serverInfo", JSONObject().put("name", app).put("version", serverVersion()))
                 instructions()?.let { put("instructions", it) }
             })
@@ -121,6 +129,12 @@ abstract class AgentToolService : Service() {
                 tools().forEach { put(it.toJson()) }
             }))
             "tools/call" -> callTool(id, caller, app, params)
+            AgentTools.METHOD_EVENTS -> if (!eventsEnabled()) {
+                JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "$app has events for agents turned off. The user can turn them on in $app's settings.")
+            } else {
+                val events = AgentEvents.list(this, params.optLong("after", 0), params.optInt("limit", 50))
+                JsonRpc.result(id, JSONObject().put("events", JSONArray().apply { events.forEach { put(it.toJson()) } }))
+            }
             else -> JsonRpc.error(id, JsonRpc.METHOD_NOT_FOUND, "Unknown method $method")
         }
     }

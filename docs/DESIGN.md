@@ -81,7 +81,7 @@ ivy("https://github.com/aman-dhakar-191/AgentBridge/releases/download/") {
     content { includeGroup("aman-dhakar-191") }
 }
 // app/build.gradle.kts (the SDK also needs kotlinx-coroutines-android and androidx core-ktx):
-implementation("aman-dhakar-191:agent-tools-sdk:0.1.1@aar")
+implementation("aman-dhakar-191:agent-tools-sdk:0.2.0@aar")
 ```
 
 ```kotlin
@@ -102,6 +102,20 @@ class MyTools : AgentToolService() {
     <meta-data android:name="io.github.amandhakar.agenttools.DESCRIPTION" android:value="Notes: search and read" />
 </service>
 ```
+
+## Event inbox
+
+Agents can only call apps; an app can't start a conversation. So apps keep an inbox of events and agents read it
+when they check.
+
+- An app records with `AgentEvents.record(context, "missed_call", "Missed call from Ravi", data)` only while the user
+  has events turned on in that app, and returns that switch from `AgentToolService.eventsEnabled()`.
+- Events stay in the app's own files on the phone: the last 200, at most 14 days old. Each has an id that only grows.
+- `events/list` (params `after`, `limit`) returns them, behind the same per-caller approval as tools. It isn't an MCP
+  method; apps whose events are on list `agentEvents` under `capabilities.experimental` in `initialize`.
+- Agent Bridge adds two tools of its own: `bridge__get_events` (unseen events from every app, oldest first, plus a
+  cursor) and `bridge__mark_events_seen(cursor)`. What has been seen is kept per app in the bridge.
+- Nothing leaves the phone until an agent asks, and the bridge only answers while its connector is on.
 
 ## Known limits
 

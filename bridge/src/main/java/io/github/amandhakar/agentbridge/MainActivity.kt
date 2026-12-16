@@ -153,6 +153,7 @@ private fun AppsTab(registry: Registry) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(s.provider.label, style = MaterialTheme.typography.titleMedium)
                 s.provider.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (s.events) Text("Events for agents: on", style = MaterialTheme.typography.bodySmall)
                 if (s.error != null) {
                     Text(s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -323,8 +324,9 @@ private fun ConnectorTab() {
     HorizontalDivider()
     Text("Fixed address (optional)", style = MaterialTheme.typography.titleMedium)
     Text(
-        "With a free Cloudflare account and a domain on it, create a tunnel that points to http://127.0.0.1:${BridgeService.PORT}, " +
-            "then paste its token and hostname here. The URL then stays the same.",
+        "With a free Cloudflare account and a domain on it: in Cloudflare's Zero Trust dashboard, create a tunnel, " +
+            "add a public hostname (for example phone.yourdomain.com) with service http://127.0.0.1:${BridgeService.PORT}, " +
+            "then paste the tunnel's token (or the whole install command) and the hostname here. The URL then stays the same.",
         style = MaterialTheme.typography.bodySmall,
     )
     OutlinedTextField(

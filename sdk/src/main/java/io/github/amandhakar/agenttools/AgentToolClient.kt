@@ -87,6 +87,11 @@ class AgentToolClient(context: Context, private val timeoutMs: Long = 150_000) :
     suspend fun callTool(provider: ToolProvider, name: String, arguments: JSONObject): JSONObject =
         unwrap(request(provider, "tools/call", JSONObject().put("name", name).put("arguments", arguments)))
 
+    /** The app's recorded events after [afterId], oldest first. Throws when the app has events turned off. */
+    suspend fun listEvents(provider: ToolProvider, afterId: Long = 0, limit: Int = 50): JSONArray =
+        unwrap(request(provider, AgentTools.METHOD_EVENTS, JSONObject().put("after", afterId).put("limit", limit)))
+            .optJSONArray("events") ?: JSONArray()
+
     private fun unwrap(response: JSONObject): JSONObject {
         response.optJSONObject("error")?.let {
             throw AgentToolException(it.optInt("code"), it.optString("message"))

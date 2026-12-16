@@ -21,7 +21,8 @@ class Prefs(context: Context) {
     /** Optional: a Cloudflare named tunnel's token, for an address that stays the same. Empty = quick tunnel. */
     var tunnelToken: String
         get() = p.getString("tunnel_token", "") ?: ""
-        set(v) = p.edit().putString("tunnel_token", v.trim()).apply()
+        // Cloudflare shows the token inside a command ("cloudflared service install eyJ..."), so keep only the token.
+        set(v) = p.edit().putString("tunnel_token", v.trim().split(Regex("\\s+")).lastOrNull().orEmpty()).apply()
 
     /** The public hostname that named tunnel routes to this phone, e.g. phone.example.com. */
     var tunnelHost: String
