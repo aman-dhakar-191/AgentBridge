@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -54,10 +55,23 @@ class Registry(context: Context) : ToolBackend {
                 async {
                     val prefix = prefixes.getValue(p)
                     try {
-                        val init = client.initialize(p)
+                        // A slow app, or one still waiting for the user to allow the bridge in its notification, must
+                        // not hold up every other app's tools, so each app gets a few seconds and is skipped after.
+                        val answer = withTimeoutOrNull(APP_TIMEOUT_MS) {
+                            val init = client.initialize(p)
+                            init to client.listTools(p)
+                        }
+                        if (answer == null) {
+                            val last = _status.value.firstOrNull { it.provider == p && it.tools.isNotEmpty() }
+                            val why = "Didn't answer within ${APP_TIMEOUT_MS / 1000} seconds, so it was skipped" +
+                                (if (last != null) " (showing its last tools)" else "") +
+                                ". If it's asking in a notification whether Agent Bridge may use it, tap Allow, then refresh."
+                            BridgeState.logMcp("Skipped ${p.label}: no answer in ${APP_TIMEOUT_MS / 1000} s")
+                            return@async ProviderStatus(p, prefix, last?.tools.orEmpty(), why, last?.events ?: false)
+                        }
+                        val (init, arr) = answer
                         val events = init.optJSONObject("capabilities")?.optJSONObject("experimental")
                             ?.has(AgentTools.CAPABILITY_EVENTS) == true
-                        val arr = client.listTools(p)
                         val tools = (0 until arr.length()).mapNotNull { i ->
                             val t = arr.optJSONObject(i) ?: return@mapNotNull null
                             val name = t.optString("name").ifEmpty { return@mapNotNull null }
@@ -214,6 +228,9 @@ class Registry(context: Context) : ToolBackend {
     }
 
     companion object {
+        /** How long one app gets to say what tools it has before the list goes out without it. */
+        const val APP_TIMEOUT_MS = 8_000L
+
         fun eventsUri(prefix: String) = "events://$prefix"
 
         /** Short, unique, tool-name-safe prefix per app, from its label: "Contacts" -> "contacts". */
