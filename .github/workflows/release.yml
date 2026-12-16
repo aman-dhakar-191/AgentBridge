@@ -4,7 +4,7 @@ name: Release
 #   1. Push a tag:  git tag v0.1.0 && git push origin v0.1.0
 #   2. Actions -> Release -> Run workflow (on main), pick patch / minor / major.
 # Either builds the signed Agent Bridge APK and publishes it as a GitHub release, which the private app store reads.
-# The same tag is what other apps use for the SDK through JitPack: com.github.aman-dhakar-191.AgentBridge:sdk:<tag>
+# The release also carries the SDK as agent-tools-sdk-<version>.aar, which other apps download from it (see README).
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -94,13 +94,14 @@ jobs:
           else
             echo "::warning::No signing secrets set: using the committed experimental key (see README)."
           fi
-          ./gradlew --no-daemon :bridge:assembleRelease \
+          ./gradlew --no-daemon :bridge:assembleRelease :sdk:assembleRelease \
             -PversionName="${{ steps.version.outputs.version }}" \
             -PversionCode="${{ steps.version.outputs.code }}"
           rm -f "$RUNNER_TEMP/release.jks"
           mkdir -p dist
           cp bridge/build/outputs/apk/release/bridge-release.apk "dist/agent-bridge-${{ steps.version.outputs.version }}.apk"
           unzip -l dist/*.apk | grep lib/arm64-v8a/libcloudflared.so
+          cp sdk/build/outputs/aar/sdk-release.aar "dist/agent-tools-sdk-${{ steps.version.outputs.version }}.aar"
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -110,5 +111,7 @@ jobs:
           name: v${{ steps.version.outputs.version }}
           body: ${{ inputs.notes || 'Experimental build of Agent Bridge and the Agent Tools SDK.' }}
           generate_release_notes: false
-          files: dist/*.apk
+          files: |
+            dist/*.apk
+            dist/*.aar
           fail_on_unmatched_files: true

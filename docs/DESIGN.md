@@ -73,8 +73,15 @@ already speak this protocol.
 ## Using the SDK in an app
 
 ```kotlin
-// settings.gradle.kts: repositories { maven("https://jitpack.io") }
-implementation("com.github.aman-dhakar-191.AgentBridge:sdk:v0.1.0")
+// settings.gradle.kts, dependencyResolutionManagement.repositories:
+// the SDK is attached to each AgentBridge release as agent-tools-sdk-<version>.aar
+ivy("https://github.com/aman-dhakar-191/AgentBridge/releases/download/") {
+    patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+    metadataSources { artifact() }
+    content { includeGroup("aman-dhakar-191") }
+}
+// app/build.gradle.kts (the SDK also needs kotlinx-coroutines-android and androidx core-ktx):
+implementation("aman-dhakar-191:agent-tools-sdk:0.1.1@aar")
 ```
 
 ```kotlin
