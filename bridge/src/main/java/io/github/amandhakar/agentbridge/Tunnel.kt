@@ -13,6 +13,7 @@ class Tunnel(private val context: Context, private val port: Int) {
     @Volatile private var running = false
     @Volatile private var process: Process? = null
     private var thread: Thread? = null
+    @Volatile private var generation = 0
 
     private val quickUrl = Regex("https://[a-z0-9-]+\\.trycloudflare\\.com")
 
@@ -27,6 +28,7 @@ class Tunnel(private val context: Context, private val port: Int) {
             return
         }
         running = true
+        BridgeState.tunnelToken = token
         thread = Thread({ loop(bin, token, host) }, "bridge-tunnel").apply { isDaemon = true; start() }
     }
 
@@ -36,6 +38,8 @@ class Tunnel(private val context: Context, private val port: Int) {
         process?.destroy()
         thread?.interrupt()
         thread = null
+        generation++
+        BridgeState.addressLive.value = false
         BridgeState.publicBase.value = null
         BridgeState.tunnelStatus.value = "Off"
     }
@@ -44,11 +48,14 @@ class Tunnel(private val context: Context, private val port: Int) {
         var backoff = 2_000L
         while (running) {
             val named = token.isNotEmpty()
+            val gen = ++generation
+            BridgeState.addressLive.value = false
             BridgeState.tunnelStatus.value = "Connecting…"
             BridgeState.publicBase.value = if (named && host.isNotEmpty()) "https://$host" else null
             val cmd = mutableListOf(bin.absolutePath, "tunnel", "--no-autoupdate", "--protocol", "http2")
             if (named) cmd += "run" else cmd += listOf("--url", "http://127.0.0.1:$port")
             val started = System.currentTimeMillis()
+            var checking = false
             try {
                 val pb = ProcessBuilder(cmd).redirectErrorStream(true)
                 pb.environment()["HOME"] = context.filesDir.absolutePath
@@ -60,8 +67,12 @@ class Tunnel(private val context: Context, private val port: Int) {
                         BridgeState.log(line)
                         if (!named) quickUrl.find(line)?.let { BridgeState.publicBase.value = it.value }
                         if (line.contains("Registered tunnel connection")) {
-                            BridgeState.tunnelStatus.value = "Connected"
                             backoff = 2_000L
+                            if (!checking) {
+                                checking = true
+                                BridgeState.tunnelStatus.value = "Registered, checking the public address…"
+                                Thread({ watchAddress(gen, p) }, "bridge-address").apply { isDaemon = true; start() }
+                            }
                         }
                         if (!running) break
                     }
@@ -73,11 +84,82 @@ class Tunnel(private val context: Context, private val port: Int) {
             }
             process = null
             if (!running) break
+            generation++
+            BridgeState.addressLive.value = false
             BridgeState.publicBase.value = null
             BridgeState.tunnelStatus.value = "Disconnected, retrying…"
             if (System.currentTimeMillis() - started > 60_000) backoff = 2_000L
             try { Thread.sleep(backoff) } catch (_: InterruptedException) { break }
             backoff = (backoff * 2).coerceAtMost(60_000L)
         }
+    }
+
+    /**
+     * Runs while one cloudflared process is up. Marks the address live only once public DNS has it
+     * and /health answers through it. A quick-tunnel address that Cloudflare still hasn't published
+     * after [GIVE_UP_MS] is replaced by restarting cloudflared (which gets a new address).
+     */
+    private fun watchAddress(gen: Int, p: Process) {
+        val since = System.currentTimeMillis()
+        var wasLive = false
+        var misses = 0
+        fun current() = running && generation == gen
+        while (current()) {
+            val base = BridgeState.publicBase.value
+            val host = base?.removePrefix("https://")?.substringBefore('/')
+            if (host.isNullOrEmpty()) {
+                if (!sleep(5_000)) return
+                continue
+            }
+            val minutes = (System.currentTimeMillis() - since) / 60_000
+            when (AddressCheck.publicDns(host)) {
+                AddressCheck.Dns.RESOLVES -> {
+                    misses = 0
+                    when (AddressCheck.health(base)) {
+                        AddressCheck.Reach.OK -> {
+                            if (!wasLive) BridgeState.log("Public address is live: $host answered /health after ${minutes} min")
+                            wasLive = true
+                            set(gen, true, "Connected, address is live")
+                        }
+                        AddressCheck.Reach.PHONE_DNS_CACHED -> {
+                            if (!wasLive) BridgeState.log("Public DNS has $host; this phone's DNS still says not found (cached), which doesn't affect Claude")
+                            wasLive = true
+                            set(gen, true, "Connected, address is live (this phone hasn't caught up yet)")
+                        }
+                        AddressCheck.Reach.FAILED ->
+                            set(gen, wasLive, if (wasLive) "Connected, but the address didn't answer just now" else "Address published, waiting for it to answer…")
+                    }
+                }
+                AddressCheck.Dns.NOT_FOUND -> {
+                    misses++
+                    if (wasLive && misses < 3) {
+                        // one bad answer after being live: check again before saying anything
+                    } else {
+                        wasLive = false
+                        set(gen, false, "Registered, but Cloudflare hasn't published the address yet (${minutes} min). Don't add it to Claude until it says live.")
+                        if (BridgeState.tunnelToken.isEmpty() && System.currentTimeMillis() - since > GIVE_UP_MS) {
+                            BridgeState.log("Cloudflare never published $host after ${minutes} min; restarting for a new address")
+                            p.destroy()
+                            return
+                        }
+                    }
+                }
+                AddressCheck.Dns.UNKNOWN ->
+                    if (!wasLive) set(gen, false, "Registered, couldn't check the public address (no answer from public DNS)")
+            }
+            if (!sleep(if (wasLive) 120_000 else 15_000)) return
+        }
+    }
+
+    private fun set(gen: Int, live: Boolean, status: String) {
+        if (!running || generation != gen) return
+        BridgeState.addressLive.value = live
+        BridgeState.tunnelStatus.value = status
+    }
+
+    private fun sleep(ms: Long): Boolean = try { Thread.sleep(ms); true } catch (_: InterruptedException) { false }
+
+    companion object {
+        const val GIVE_UP_MS = 30L * 60 * 1000
     }
 }
