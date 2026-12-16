@@ -105,6 +105,8 @@ class BridgeService : Service() {
                 val body = String(req.body, Charsets.UTF_8)
                 val what = describe(body)
                 val t0 = System.currentTimeMillis()
+                // Logged before the work too, so a call that never finishes still shows in the Console.
+                if (what != null && what.startsWith("tools/call")) BridgeState.logMcp("$what started")
                 val out = runBlocking { handler.handle(body, ctx) }
                 val ms = System.currentTimeMillis() - t0
                 if (what != null && (ms > 5_000 || what.startsWith("tools/call"))) BridgeState.logMcp("$what answered in ${ms} ms")

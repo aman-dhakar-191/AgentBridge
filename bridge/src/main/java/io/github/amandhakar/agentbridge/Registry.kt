@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.amandhakar.agenttools.AgentToolClient
 import io.github.amandhakar.agenttools.AgentTools
 import io.github.amandhakar.agenttools.AgentToolException
+import io.github.amandhakar.agenttools.JsonRpc
 import io.github.amandhakar.agenttools.ToolProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -138,7 +139,8 @@ class Registry(context: Context) : ToolBackend {
     suspend fun getEvents(arguments: JSONObject): JSONObject {
         val unseenOnly = arguments.optBoolean("unseen_only", true)
         val limit = arguments.optInt("limit", 50).coerceIn(1, 200)
-        val statuses = refresh().filter { it.events }
+        // The list the bridge already has: asking every app for its tools again first could wait on the slowest one.
+        val statuses = (_status.value.takeIf { it.isNotEmpty() } ?: refresh()).filter { it.events }
         if (statuses.isEmpty()) {
             return McpHandler.jsonResult(JSONObject()
                 .put("events", JSONArray())
@@ -146,14 +148,28 @@ class Registry(context: Context) : ToolBackend {
         }
         val all = ArrayList<Pair<ToolProvider, JSONObject>>()
         val errors = JSONArray()
-        for (st in statuses) {
-            val p = st.provider
-            val after = if (unseenOnly) seen.getLong(p.packageName, 0) else 0
-            try {
-                val arr = client.listEvents(p, after, limit)
-                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { all += p to it }
-            } catch (e: Exception) {
-                errors.put("${p.label}: ${e.message ?: e.javaClass.simpleName}")
+        val answers = coroutineScope {
+            statuses.map { st ->
+                async {
+                    val p = st.provider
+                    val after = if (unseenOnly) seen.getLong(p.packageName, 0) else 0
+                    p to try {
+                        Result.success(client.listEvents(p, after, limit, EVENTS_TIMEOUT_MS))
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+            }.awaitAll()
+        }
+        for ((p, r) in answers) {
+            r.onSuccess { arr -> for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { all += p to it } }
+            r.onFailure { e ->
+                val why = if (e is AgentToolException && e.code == JsonRpc.TIMEOUT) {
+                    "didn't answer within ${EVENTS_TIMEOUT_MS / 1000} seconds, so its events are left out"
+                } else {
+                    e.message ?: e.javaClass.simpleName
+                }
+                errors.put("${p.label}: $why")
             }
         }
         all.sortBy { it.second.optLong("id") }
@@ -233,6 +249,9 @@ class Registry(context: Context) : ToolBackend {
     companion object {
         /** How long one app gets to say what tools it has before the list goes out without it. */
         const val APP_TIMEOUT_MS = 8_000L
+
+        /** How long one app gets to hand over its events. */
+        const val EVENTS_TIMEOUT_MS = 5_000L
 
         /** How long a read-only tool call may take. */
         const val READ_CALL_TIMEOUT_MS = 20_000L

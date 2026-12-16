@@ -111,8 +111,8 @@ class AgentToolClient(
         unwrap(request(provider, "tools/call", JSONObject().put("name", name).put("arguments", arguments), waitMs))
 
     /** The app's recorded events after [afterId], oldest first. Throws when the app has events turned off. */
-    suspend fun listEvents(provider: ToolProvider, afterId: Long = 0, limit: Int = 50): JSONArray =
-        unwrap(request(provider, AgentTools.METHOD_EVENTS, JSONObject().put("after", afterId).put("limit", limit)))
+    suspend fun listEvents(provider: ToolProvider, afterId: Long = 0, limit: Int = 50, waitMs: Long = timeoutMs): JSONArray =
+        unwrap(request(provider, AgentTools.METHOD_EVENTS, JSONObject().put("after", afterId).put("limit", limit), waitMs))
             .optJSONArray("events") ?: JSONArray()
 
     private fun unwrap(response: JSONObject): JSONObject {
