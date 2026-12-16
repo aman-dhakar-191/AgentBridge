@@ -84,6 +84,14 @@ class BridgeService : Service() {
         }
     }
 
+    /** "tools/call bridge__get_events" for the Console, or null for notifications and batches. */
+    private fun describe(body: String): String? = try {
+        val j = org.json.JSONObject(body)
+        val m = j.optString("method")
+        if (!j.has("id") || m.isEmpty()) null
+        else if (m == "tools/call") "tools/call ${j.optJSONObject("params")?.optString("name").orEmpty()}" else m
+    } catch (_: Exception) { null }
+
     private fun route(req: HttpServer.Request, handler: McpHandler, secret: String): HttpServer.Response {
         if (req.path == "/" || req.path == "/health") return HttpServer.Response.text(200, "Agent Bridge is on")
         val bearer = req.headers["authorization"]?.removePrefix("Bearer ")?.trim()
@@ -94,7 +102,12 @@ class BridgeService : Service() {
         return when (req.method) {
             "POST" -> {
                 val ctx = CallContext(sessions, sessions.forHeader(sid))
-                val out = runBlocking { handler.handle(String(req.body, Charsets.UTF_8), ctx) }
+                val body = String(req.body, Charsets.UTF_8)
+                val what = describe(body)
+                val t0 = System.currentTimeMillis()
+                val out = runBlocking { handler.handle(body, ctx) }
+                val ms = System.currentTimeMillis() - t0
+                if (what != null && (ms > 5_000 || what.startsWith("tools/call"))) BridgeState.logMcp("$what answered in ${ms} ms")
                 val headers = ctx.started?.let { mapOf("Mcp-Session-Id" to it.id) } ?: emptyMap()
                 if (out == null) HttpServer.Response(202, headers = headers)
                 else HttpServer.Response(200, out.toByteArray(), "application/json", headers)
