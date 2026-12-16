@@ -12,6 +12,8 @@ object JsonRpc {
 
     /** The user hasn't allowed this caller (yet), or said no. */
     const val NOT_ALLOWED = -32001
+    /** The tool app didn't answer in time (a client-side error, never sent by an app). */
+    const val TIMEOUT = -32002
 
     fun request(id: Any, method: String, params: JSONObject? = null): JSONObject = JSONObject().apply {
         put("jsonrpc", "2.0")
