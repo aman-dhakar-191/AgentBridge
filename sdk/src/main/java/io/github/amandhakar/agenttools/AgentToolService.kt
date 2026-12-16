@@ -94,24 +94,25 @@ abstract class AgentToolService : Service() {
             return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "$app has agent access turned off. The user can turn it on in $app's settings.")
         }
         if (!caller.isSelf) {
-            when (Access.state(this, caller)) {
-                Access.State.ALLOWED -> Unit
-                Access.State.DENIED -> return JsonRpc.error(
-                    id, JsonRpc.NOT_ALLOWED,
-                    "The user didn't allow ${caller.label} to use $app. They can change this in $app's agent access screen.",
-                )
+            val refused: String? = when (Access.state(this, caller)) {
+                Access.State.ALLOWED -> null
+                Access.State.DENIED ->
+                    "The user didn't allow ${caller.label} to use $app. They can change this in $app's agent access screen."
                 Access.State.UNKNOWN -> when (Prompts.askAccess(this, caller, app)) {
-                    Prompts.Answer.YES -> Unit
-                    Prompts.Answer.NO -> return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "The user didn't allow ${caller.label} to use $app.")
-                    Prompts.Answer.NO_ANSWER -> return JsonRpc.error(
-                        id, JsonRpc.NOT_ALLOWED,
-                        "$app asked the user on the phone to allow ${caller.label}, and got no answer in 2 minutes. Ask them to tap Allow, then try again.",
-                    )
-                    Prompts.Answer.CANT_ASK -> return JsonRpc.error(
-                        id, JsonRpc.NOT_ALLOWED,
-                        "$app can't ask the user to allow ${caller.label} because its notifications are off. Turn them on for $app, then try again.",
-                    )
+                    Prompts.Answer.YES -> null
+                    Prompts.Answer.NO -> "The user didn't allow ${caller.label} to use $app."
+                    Prompts.Answer.NO_ANSWER ->
+                        "$app asked the user on the phone to allow ${caller.label}, and got no answer in 2 minutes. Ask them to tap Allow, then try again."
+                    Prompts.Answer.CANT_ASK ->
+                        "$app can't ask the user to allow ${caller.label} because its notifications are off. Turn them on for $app, then try again."
                 }
+            }
+            if (refused != null) {
+                if (method == "tools/call") {
+                    val args = params.optJSONObject("arguments") ?: JSONObject()
+                    log(caller, params.optString("name"), args, AgentActivityLog.NOT_ALLOWED, refused, System.currentTimeMillis())
+                }
+                return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, refused)
             }
         }
 
@@ -140,22 +141,35 @@ abstract class AgentToolService : Service() {
     }
 
     private suspend fun callTool(id: Any?, caller: Caller, app: String, params: JSONObject): JSONObject {
+        val started = System.currentTimeMillis()
         val name = params.optString("name")
-        val tool = tools().firstOrNull { it.name == name }
-            ?: return JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "$app has no tool named '$name'")
-        val args = params.optJSONObject("arguments") ?: JSONObject()
+        val given = params.optJSONObject("arguments") ?: JSONObject()
+        val tool = tools().firstOrNull { it.name == name } ?: run {
+            log(caller, name, given, AgentActivityLog.ERROR, "No such tool", started)
+            return JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "$app has no tool named '$name'")
+        }
+        // The reason is for the log; the tool itself gets the rest.
+        val args = JSONObject(given.toString()).apply { remove(AgentTools.ARG_REASON) }
+        fun refuse(outcome: String, message: String): JSONObject {
+            log(caller, name, given, outcome, message, started)
+            return JsonRpc.result(id, ToolResult.error(message).toJson())
+        }
         val confirm = tool.confirm
         if (confirm != null && !caller.isSelf) {
             val what = try {
                 confirm(args)
             } catch (e: Exception) {
-                return JsonRpc.result(id, ToolResult.error(e.message ?: "Invalid arguments").toJson())
+                return refuse(AgentActivityLog.ERROR, e.message ?: "Invalid arguments")
             }
             when (Prompts.confirm(this, caller, app, what)) {
                 Prompts.Answer.YES -> Unit
-                Prompts.Answer.NO -> return JsonRpc.result(id, ToolResult.error("The user cancelled this on the phone.").toJson())
-                Prompts.Answer.NO_ANSWER -> return JsonRpc.result(id, ToolResult.error("The user didn't confirm this on the phone within 2 minutes, so nothing was done.").toJson())
-                Prompts.Answer.CANT_ASK -> return JsonRpc.result(id, ToolResult.error("$app can't ask the user to confirm because its notifications are off, so nothing was done.").toJson())
+                Prompts.Answer.NO -> return refuse(AgentActivityLog.DECLINED, "The user cancelled this on the phone.")
+                Prompts.Answer.NO_ANSWER -> return refuse(
+                    AgentActivityLog.NO_ANSWER, "The user didn't confirm this on the phone within 2 minutes, so nothing was done.",
+                )
+                Prompts.Answer.CANT_ASK -> return refuse(
+                    AgentActivityLog.ERROR, "$app can't ask the user to confirm because its notifications are off, so nothing was done.",
+                )
             }
         }
         val result = try {
@@ -167,6 +181,31 @@ abstract class AgentToolService : Service() {
         } catch (e: Exception) {
             ToolResult.error("${e.javaClass.simpleName}: ${e.message}")
         }
+        log(
+            caller, name, given,
+            if (result.isError) AgentActivityLog.ERROR else AgentActivityLog.DONE,
+            if (result.isError) result.text.take(300) else "",
+            started,
+        )
         return JsonRpc.result(id, result.toJson())
+    }
+
+    private fun log(caller: Caller, tool: String, given: JSONObject, outcome: String, message: String, started: Long) {
+        if (caller.isSelf) return
+        try {
+            AgentActivityLog.record(this, AgentActivityLog.Entry(
+                time = started,
+                agentPackage = caller.packageName,
+                agentLabel = caller.label,
+                tool = tool.take(64),
+                reason = given.optString(AgentTools.ARG_REASON).trim().take(300),
+                arguments = AgentActivityLog.shortArguments(given),
+                outcome = outcome,
+                message = message,
+                durationMs = System.currentTimeMillis() - started,
+            ))
+        } catch (_: Exception) {
+            // A log that can't be written never stops the call.
+        }
     }
 }

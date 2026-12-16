@@ -303,7 +303,8 @@ private fun ConnectorTab() {
     val serverOn by BridgeState.serverOn.collectAsStateWithLifecycle()
     val tunnel by BridgeState.tunnelStatus.collectAsStateWithLifecycle()
     val base by BridgeState.publicBase.collectAsStateWithLifecycle()
-    val calls by BridgeState.calls.collectAsStateWithLifecycle()
+    val calls by BridgeState.activity.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { ActivityLog.load(ctx) } }
     val log by BridgeState.tunnelLog.collectAsStateWithLifecycle()
     var on by remember { mutableStateOf(prefs.wantOn) }
     var secretVersion by remember { mutableIntStateOf(0) }
@@ -383,11 +384,26 @@ private fun ConnectorTab() {
     }) { Text("Save") }
 
     HorizontalDivider()
-    Text("Recent calls", style = MaterialTheme.typography.titleMedium)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Activity", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        if (calls.isNotEmpty()) TextButton(onClick = { ActivityLog.clear(ctx) }) { Text("Clear") }
+    }
+    Text(
+        "Every tool call an agent made through the connector: which tool, when and why. Kept on this phone.",
+        style = MaterialTheme.typography.bodySmall,
+    )
     if (calls.isEmpty()) Text("None yet.")
-    val fmt = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
-    for (c in calls.take(20)) {
-        Text("${fmt.format(Date(c.at))}  ${if (c.ok) "OK" else "Error"}  ${c.tool}", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+    val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+    for (c in calls.take(50)) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${c.tool} · ${c.outcome}", fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                if (c.reason.isNotEmpty()) Text("\u201c${c.reason}\u201d", style = MaterialTheme.typography.bodyMedium)
+                Text("${c.agentLabel} · ${fmt.format(Date(c.time))} · ${c.durationMs} ms", style = MaterialTheme.typography.bodySmall)
+                if (c.arguments.length > 2) Text(c.arguments, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                if (c.message.isNotEmpty()) Text(c.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
     TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide tunnel log" else "Show tunnel log") }
     if (showLog) {

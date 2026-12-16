@@ -31,7 +31,7 @@ ivy("https://github.com/aman-dhakar-191/AgentBridge/releases/download/") {
     content { includeGroup("aman-dhakar-191") }
 }
 // app/build.gradle.kts (the SDK also needs kotlinx-coroutines-android and androidx core-ktx):
-implementation("aman-dhakar-191:agent-tools-sdk:0.2.0@aar")
+implementation("aman-dhakar-191:agent-tools-sdk:0.3.0@aar")
 ```
 
 Extend `AgentToolService`, return your `AgentTool`s, and declare the service with the

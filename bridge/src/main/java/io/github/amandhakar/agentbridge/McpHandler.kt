@@ -19,6 +19,17 @@ interface ToolBackend {
     suspend fun readResource(uri: String): JSONObject? = null
 }
 
+/** One tools/call as the bridge saw it, for its activity log. */
+class ToolCallRecord(
+    val name: String,
+    val arguments: JSONObject,
+    val result: JSONObject,
+    val started: Long,
+    val durationMs: Long,
+    /** The MCP client's name from initialize, when known. */
+    val client: String?,
+)
+
 /** Per-request state: the client's MCP session, when the transport keeps sessions. */
 class CallContext(val sessions: McpSessions? = null, var session: McpSessions.Session? = null) {
     /** Set when this request started a new session, so the reply carries its Mcp-Session-Id. */
@@ -29,7 +40,7 @@ class CallContext(val sessions: McpSessions? = null, var session: McpSessions.Se
 class McpHandler(
     private val backend: ToolBackend,
     private val version: String,
-    private val onToolCall: (name: String, ok: Boolean) -> Unit = { _, _ -> },
+    private val onToolCall: (ToolCallRecord) -> Unit = {},
 ) {
     companion object {
         const val RESOURCE_NOT_FOUND = -32002
@@ -110,8 +121,10 @@ class McpHandler(
             "tools/call" -> {
                 val name = params.optString("name")
                 if (name.isEmpty()) return JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "Missing tool name")
-                val result = backend.callTool(name, params.optJSONObject("arguments") ?: JSONObject())
-                onToolCall(name, !result.optBoolean("isError"))
+                val started = System.currentTimeMillis()
+                val arguments = params.optJSONObject("arguments") ?: JSONObject()
+                val result = backend.callTool(name, arguments)
+                onToolCall(ToolCallRecord(name, arguments, result, started, System.currentTimeMillis() - started, ctx.session?.client))
                 JsonRpc.result(id, result)
             }
             "resources/list" -> {

@@ -7,7 +7,19 @@ object BridgeTools {
     const val GET_EVENTS = "bridge__get_events"
     const val MARK_SEEN = "bridge__mark_events_seen"
 
-    fun definitions(): List<JSONObject> = listOf(
+    /** Same "reason" argument the SDK adds to every app's tool, for the activity log. */
+    private val REASON = JSONObject()
+        .put("type", "string")
+        .put("description", "Why you are making this call, in a few words, for the user's activity log on the phone. Optional but please fill it in.")
+
+    fun definitions(): List<JSONObject> = rawDefinitions().onEach { d ->
+        d.optJSONObject("inputSchema")?.let { sch ->
+            val props = sch.optJSONObject("properties") ?: JSONObject().also { sch.put("properties", it) }
+            if (!props.has("reason")) props.put("reason", REASON)
+        }
+    }
+
+    private fun rawDefinitions(): List<JSONObject> = listOf(
         JSONObject("""
         {
           "name": "$GET_EVENTS",

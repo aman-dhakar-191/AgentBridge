@@ -144,6 +144,20 @@ a notification with an "Ask Claude" button. The button opens the Claude app (`co
 about the event typed in, using the standard share intent, or the share sheet if Claude doesn't take shared text.
 The user still presses Send.
 
+## Activity log
+
+Every tool call an agent app makes is logged by the SDK in the app it reached, and the bridge logs the calls that
+came through its connector:
+
+- which agent (app, or the MCP client's name in the bridge), which tool, when, how long it took, short arguments,
+  and the outcome: done, declined on the phone, no answer on the phone, not allowed, or error with its message;
+- why: every tool's schema gets an optional `reason` argument ("Why you are making this call ... for the user's
+  activity log"). The SDK takes it out of the arguments before the tool runs, so tools never see it.
+
+Logs stay in each app's own files on the phone: the last 300 calls, at most 30 days. `AgentActivityLog.all()` and
+`clear()` let an app show it in its own settings; the SDK's Agent access screen shows it with a Clear button, and
+the bridge shows its own on the Connector tab.
+
 ## Known limits
 
 - Built and unit-tested in CI only so far; not yet run on a phone.

@@ -61,7 +61,7 @@ class BridgeService : Service() {
     private fun startAll() {
         if (server == null) {
             val registry = (application as BridgeApp).registry
-            val handler = McpHandler(registry, BuildConfig.VERSION_NAME) { name, ok -> BridgeState.recordCall(name, ok) }
+            val handler = McpHandler(registry, BuildConfig.VERSION_NAME) { ActivityLog.record(applicationContext, it) }
             val prefs = Prefs(this)
             val s = HttpServer(PORT) { req -> route(req, handler, prefs.secret) }
             try {
