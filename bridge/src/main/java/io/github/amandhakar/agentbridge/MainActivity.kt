@@ -292,7 +292,8 @@ private fun ConsoleTab(registry: Registry) {
                 Text(result, Modifier.padding(12.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }
         }
-    }    McpLog()
+    }
+    McpLog()
 }
 
 @Composable
