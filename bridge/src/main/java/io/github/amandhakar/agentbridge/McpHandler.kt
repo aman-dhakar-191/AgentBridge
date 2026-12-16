@@ -111,7 +111,7 @@ class McpHandler(
                     .put(
                         "instructions",
                         "Tools from apps on the user's Android phone. Each tool name starts with the app's name. " +
-                            "Tools that change something or reach someone ask the user to confirm on the phone first, " +
+                            "Tools that change something or reach someone usually ask the user to confirm on the phone first (the user can turn that off per app), " +
                             "so a call can wait up to 2 minutes for their tap. bridge__get_events returns things apps recorded, " +
                             "such as missed calls; after reading them, pass its cursor to bridge__mark_events_seen.",
                     ))
