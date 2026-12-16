@@ -28,6 +28,12 @@ abstract class AgentToolService : Service() {
     /** Name shown to agents and in the user's notifications. Defaults to the app's label. */
     open fun serverName(): String = applicationInfo.loadLabel(packageManager).toString()
 
+    /**
+     * Return false while the user has agent access turned off in your app's settings. Callers then get an error
+     * and the user isn't asked anything. Keep it off by default for anything private.
+     */
+    open fun isEnabled(): Boolean = true
+
     /** Optional hints for the agent on how to use these tools. */
     open fun instructions(): String? = null
 
@@ -78,6 +84,9 @@ abstract class AgentToolService : Service() {
         val caller = Callers.identify(this, uid)
             ?: return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "${serverName()} can't tell which app is calling")
         val app = serverName()
+        if (!isEnabled()) {
+            return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "$app has agent access turned off. The user can turn it on in $app's settings.")
+        }
         if (!caller.isSelf) {
             when (Access.state(this, caller)) {
                 Access.State.ALLOWED -> Unit
