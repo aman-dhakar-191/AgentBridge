@@ -164,3 +164,16 @@ the bridge shows its own on the Connector tab.
 - The phone must be on and online for Claude to reach it, and the connector uses some battery.
 - `cloudflared` is about 35 MB, so the APK is large.
 - A tool call that waits for the user's tap can take up to 2 minutes; agents may time out sooner.
+
+## Checking that the public address is live
+
+cloudflared logs "Registered tunnel connection" as soon as it reaches Cloudflare, but since mid-December 2026
+Cloudflare has sometimes taken 5 to 20+ minutes to publish a new quick-tunnel address in DNS
+(cloudflare/cloudflared issue 1835). Until then the address gives "not found" (NXDOMAIN), and a resolver that
+looked too early can keep that answer cached for a while after the address goes live.
+
+So the bridge no longer says "Connected" on registration. `AddressCheck` asks public DNS-over-HTTPS resolvers
+(Cloudflare, then Google) whether the address exists, then calls `/health` through it. The Connector tab shows
+"Not live yet" until both pass, and keeps checking every 2 minutes after. A quick-tunnel address that is still
+unpublished after 30 minutes is replaced by restarting cloudflared. A named tunnel (your own domain) avoids the
+problem, because its address and DNS record never change.

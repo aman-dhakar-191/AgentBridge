@@ -8,6 +8,10 @@ object BridgeState {
     val serverOn = MutableStateFlow(false)
     val tunnelStatus = MutableStateFlow("Off")
     val publicBase = MutableStateFlow<String?>(null)
+    /** True once the public address resolves in public DNS and answers /health (see [AddressCheck]). */
+    val addressLive = MutableStateFlow(false)
+    /** The named-tunnel token in use ("" for a quick tunnel), set when the tunnel starts. */
+    @Volatile var tunnelToken: String = ""
     /** The activity log (newest first), as saved by [ActivityLog]. */
     val activity = MutableStateFlow<List<io.github.amandhakar.agenttools.AgentActivityLog.Entry>>(emptyList())
     val tunnelLog = MutableStateFlow<List<String>>(emptyList())

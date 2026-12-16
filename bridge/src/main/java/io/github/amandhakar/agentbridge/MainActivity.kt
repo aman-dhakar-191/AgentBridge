@@ -303,6 +303,7 @@ private fun ConnectorTab() {
     val serverOn by BridgeState.serverOn.collectAsStateWithLifecycle()
     val tunnel by BridgeState.tunnelStatus.collectAsStateWithLifecycle()
     val base by BridgeState.publicBase.collectAsStateWithLifecycle()
+    val live by BridgeState.addressLive.collectAsStateWithLifecycle()
     val calls by BridgeState.activity.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { ActivityLog.load(ctx) } }
     val log by BridgeState.tunnelLog.collectAsStateWithLifecycle()
@@ -328,6 +329,12 @@ private fun ConnectorTab() {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Connector URL", fontWeight = FontWeight.Medium)
+                Text(
+                    if (live) "Live: Claude can reach it now."
+                    else "Not live yet: Cloudflare hasn't published this address. Wait until it says live before adding it to Claude, or Claude may remember it as not found for a while.",
+                    color = if (live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 SelectionContainer { Text(url, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
                 Button(onClick = {
                     ctx.getSystemService(ClipboardManager::class.java)
