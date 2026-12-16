@@ -31,11 +31,16 @@ ivy("https://github.com/aman-dhakar-191/AgentBridge/releases/download/") {
     content { includeGroup("aman-dhakar-191") }
 }
 // app/build.gradle.kts (the SDK also needs kotlinx-coroutines-android and androidx core-ktx):
-implementation("aman-dhakar-191:agent-tools-sdk:0.1.1@aar")
+implementation("aman-dhakar-191:agent-tools-sdk:0.2.0@aar")
 ```
 
 Extend `AgentToolService`, return your `AgentTool`s, and declare the service with the
 `io.github.amandhakar.agenttools.TOOL_SERVICE` action. Give anything that changes something a `confirm` text.
+
+To let agents hear about things that happened in your app (a missed call, a new order), return your settings switch
+from `eventsEnabled()` and call `AgentEvents.record(context, type, title, data)`. Agent Bridge offers them as
+`bridge__get_events`, as MCP resources a client can subscribe to, and, if you turn it on per app, as "Ask Claude"
+notifications. See [docs/DESIGN.md](docs/DESIGN.md#event-inbox).
 
 ## Releases
 

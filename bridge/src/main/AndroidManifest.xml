@@ -9,6 +9,14 @@
     <!-- Asks once to be left out of battery saving, so the connector keeps answering with the screen off. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <queries>
+        <!-- To open Claude, or another app the user picks, with an event's text ready to send. -->
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
+
     <application
         android:name=".BridgeApp"
         android:allowBackup="false"
@@ -37,5 +45,14 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs a local MCP server and its tunnel so the user's AI agent can reach apps on this phone" />
         </service>
+
+        <!-- Apps the user allowed say "I recorded an event" here. The message carries no content. -->
+        <receiver
+            android:name=".EventsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.amandhakar.agenttools.EVENTS_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
