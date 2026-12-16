@@ -71,7 +71,8 @@ class HttpServer(private val port: Int, private val handler: (Request) -> Respon
                     val req = readRequest(input) ?: return
                     val res = try {
                         handler(req)
-                    } catch (e: Exception) {
+                    } catch (e: Throwable) {
+                        BridgeState.logMcp("Error answering ${req.method} ${req.path.substringBefore("/mcp/")}: ${e.javaClass.simpleName}: ${e.message}")
                         Response.text(500, "Internal error: ${e.javaClass.simpleName}")
                     }
                     if (res.stream != null) {

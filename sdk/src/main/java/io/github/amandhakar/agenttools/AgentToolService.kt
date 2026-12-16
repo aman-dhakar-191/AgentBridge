@@ -1,5 +1,7 @@
 package io.github.amandhakar.agenttools
 
+import kotlinx.coroutines.asContextElement
+
 import android.app.Service
 import android.content.Intent
 import android.os.Binder
@@ -155,7 +157,7 @@ abstract class AgentToolService : Service() {
             return JsonRpc.result(id, ToolResult.error(message).toJson())
         }
         val confirm = tool.confirm
-        if (confirm != null && !caller.isSelf) {
+        if (confirm != null && !caller.isSelf && AgentConfirmations.isOn(this, name)) {
             val what = try {
                 confirm(args)
             } catch (e: Exception) {
@@ -173,7 +175,7 @@ abstract class AgentToolService : Service() {
             }
         }
         val result = try {
-            tool.run(args)
+            kotlinx.coroutines.withContext(AgentTools.callingAgent.asContextElement(caller.label)) { tool.run(args) }
         } catch (e: IllegalArgumentException) {
             ToolResult.error(e.message ?: "Invalid arguments")
         } catch (e: SecurityException) {

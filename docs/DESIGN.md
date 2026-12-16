@@ -177,3 +177,10 @@ So the bridge no longer says "Connected" on registration. `AddressCheck` asks pu
 "Not live yet" until both pass, and keeps checking every 2 minutes after. A quick-tunnel address that is still
 unpublished after 30 minutes is replaced by restarting cloudflared. A named tunnel (your own domain) avoids the
 problem, because its address and DNS record never change.
+
+## Turning off the phone confirmation
+
+`AgentConfirmations` keeps one switch per tool (on by default). With it off, a tool that has `confirm` runs
+without the notification, so the agent's own approval is the only check, and anyone who can reach the agent
+(or the bridge's connector address) can run it. Apps show this as a setting with that warning.
+`AgentTools.callingAgentLabel()` gives the calling agent's name inside `run`, so an app can show who is acting.

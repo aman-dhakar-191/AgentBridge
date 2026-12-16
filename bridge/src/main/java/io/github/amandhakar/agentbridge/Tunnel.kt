@@ -65,6 +65,9 @@ class Tunnel(private val context: Context, private val port: Int) {
                 p.inputStream.bufferedReader().useLines { lines ->
                     for (line in lines) {
                         BridgeState.log(line)
+                        // cloudflared's own errors (like "connection refused" to the local server) also go to the
+                        // Console, because they are what a "Bad Gateway" from Claude's side looks like here.
+                        if (line.contains(" ERR ")) BridgeState.logMcp("Tunnel: " + line.substringAfter(" ERR ").take(200))
                         if (!named) quickUrl.find(line)?.let { BridgeState.publicBase.value = it.value }
                         if (line.contains("Registered tunnel connection")) {
                             backoff = 2_000L
@@ -102,6 +105,7 @@ class Tunnel(private val context: Context, private val port: Int) {
     private fun watchAddress(gen: Int, p: Process) {
         val since = System.currentTimeMillis()
         var wasLive = false
+        var everLive = false // an address that worked once is never thrown away, only re-checked
         var misses = 0
         fun current() = running && generation == gen
         while (current()) {
@@ -119,11 +123,13 @@ class Tunnel(private val context: Context, private val port: Int) {
                         AddressCheck.Reach.OK -> {
                             if (!wasLive) BridgeState.log("Public address is live: $host answered /health after ${minutes} min")
                             wasLive = true
+                            everLive = true
                             set(gen, true, "Connected, address is live")
                         }
                         AddressCheck.Reach.PHONE_DNS_CACHED -> {
                             if (!wasLive) BridgeState.log("Public DNS has $host; this phone's DNS still says not found (cached), which doesn't affect Claude")
                             wasLive = true
+                            everLive = true
                             set(gen, true, "Connected, address is live (this phone hasn't caught up yet)")
                         }
                         AddressCheck.Reach.FAILED ->
@@ -137,7 +143,7 @@ class Tunnel(private val context: Context, private val port: Int) {
                     } else {
                         wasLive = false
                         set(gen, false, "Registered, but Cloudflare hasn't published the address yet (${minutes} min). Don't add it to Claude until it says live.")
-                        if (BridgeState.tunnelToken.isEmpty() && System.currentTimeMillis() - since > GIVE_UP_MS) {
+                        if (!everLive && BridgeState.tunnelToken.isEmpty() && System.currentTimeMillis() - since > GIVE_UP_MS) {
                             BridgeState.log("Cloudflare never published $host after ${minutes} min; restarting for a new address")
                             p.destroy()
                             return

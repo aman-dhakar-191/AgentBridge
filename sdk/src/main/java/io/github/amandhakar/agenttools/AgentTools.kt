@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.3.0"
+    const val SDK_VERSION = "0.4.0"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
@@ -46,6 +46,14 @@ object AgentTools {
             Intent(context, AgentAccessActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
+
+    internal val callingAgent = ThreadLocal<String?>()
+
+    /**
+     * Inside [AgentTool.run]: the name of the agent app that made this call (for example "Agent Bridge"),
+     * or null outside a call. Lets an app show who is acting, like a "Claude is calling" notification.
+     */
+    fun callingAgentLabel(): String? = callingAgent.get()
 
     private val NAME = Regex("^[a-zA-Z0-9_-]{1,48}$")
     internal fun checkName(name: String) =
