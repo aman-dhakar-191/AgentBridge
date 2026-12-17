@@ -1,0 +1,83 @@
+package io.github.amandhakar.agenttools
+
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PartsTest {
+    private fun response(chars: Int): String =
+        JsonRpc.result(7, JSONObject().put("blob", "ab/c\"d".repeat(chars / 6 + 1))).toString()
+
+    private fun partRequest(id: String, index: Int) =
+        JsonRpc.request(99, AgentTools.METHOD_PART, JSONObject().put("id", id).put("index", index)).toString()
+
+    @Test
+    fun shortOrUnflaggedResponsesGoAsTheyAre() {
+        val parts = Parts(pieceChars = 100)
+        val short = response(10)
+        assertEquals(short, parts.wrap(1, 7, short, callerTakesPieces = true))
+        val long = response(1_000)
+        assertEquals(long, parts.wrap(1, 7, long, callerTakesPieces = false))
+        assertEquals(0, parts.size())
+    }
+
+    @Test
+    fun longResponseComesBackWholeFromItsPieces() = runBlocking {
+        val parts = Parts(pieceChars = 100)
+        val long = response(1_234)
+        val envelope = parts.wrap(1, 7, long, callerTakesPieces = true)
+        assertTrue(envelope.length < 200)
+        assertEquals(7, JSONObject(envelope).getInt("id"))
+        val joined = Parts.join(envelope) { id, i -> parts.answer(1, partRequest(id, i))!! }
+        assertEquals(long, joined)
+        // Fully read, so it's gone.
+        assertEquals(0, parts.size())
+    }
+
+    @Test
+    fun onlyTheCallerGetsThePieces() {
+        val parts = Parts(pieceChars = 100)
+        val id = JSONObject(parts.wrap(1, 7, response(500), true)).getJSONObject(AgentTools.RESPONSE_PARTS).getString("id")
+        val other = JSONObject(parts.answer(2, partRequest(id, 0))!!)
+        assertTrue(other.has("error"))
+        assertFalse(JSONObject(parts.answer(1, partRequest(id, 0))!!).has("error"))
+    }
+
+    @Test
+    fun keptResponsesExpireAndAreCapped() {
+        var clock = 0L
+        val parts = Parts(pieceChars = 100, keepMs = 1_000, maxKept = 2, now = { clock })
+        repeat(3) { parts.wrap(1, it, response(500), true) }
+        assertEquals(2, parts.size())
+        clock = 5_000
+        parts.wrap(1, 9, response(500), true)
+        assertEquals(1, parts.size())
+    }
+
+    @Test
+    fun otherRequestsAreNotPieceRequests() {
+        assertEquals(null, Parts().answer(1, JsonRpc.request(1, "tools/list").toString()))
+    }
+
+    @Test
+    fun flagMarksTheRequestWithoutChangingTheParams() {
+        val params = JSONObject().put("name", "x")
+        val flagged = Parts.flag(params)
+        assertFalse(params.has("_meta"))
+        val raw = JsonRpc.request(1, "tools/call", flagged).toString()
+        assertTrue(Parts.callerTakesPieces(raw))
+        assertFalse(Parts.callerTakesPieces(JsonRpc.request(1, "tools/call", params).toString()))
+    }
+
+    @Test
+    fun filesUseTheLargerLimitOnlyWhenAsked() {
+        val big = ToolResult.File(ByteArray(2_000_000), "video/mp4", "x://1")
+        assertEquals(1, ToolResult.withFiles(JSONObject(), listOf(big)).structured!!.getInt("filesLeftOut"))
+        val r = ToolResult.withFiles(JSONObject(), listOf(big), maxBytes = ToolResult.MAX_LARGE_RESULT_BYTES)
+        assertEquals(1, r.files.size)
+        assertEquals(ToolResult.MAX_IMAGE_BYTES, AgentTools.resultLimitBytes())
+    }
+}

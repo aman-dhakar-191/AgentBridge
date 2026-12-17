@@ -53,17 +53,25 @@ abstract class AgentToolService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** Large responses waiting for their pieces to be fetched. */
+    private val parts = Parts()
+
     private val binder = object : IAgentToolService.Stub() {
         override fun handle(request: String?, callback: IAgentToolCallback?) {
             val uid = Binder.getCallingUid()
             scope.launch {
+                val raw = request.orEmpty()
                 val response = try {
-                    process(uid, request.orEmpty())
+                    parts.answer(uid, raw) ?: run {
+                        val pieces = Parts.callerTakesPieces(raw)
+                        val out = process(uid, raw, pieces)?.toString().orEmpty()
+                        parts.wrap(uid, Parts.requestId(raw), out, pieces)
+                    }
                 } catch (e: Throwable) {
-                    JsonRpc.error(null, JsonRpc.INTERNAL_ERROR, e.message ?: e.javaClass.simpleName)
+                    JsonRpc.error(null, JsonRpc.INTERNAL_ERROR, e.message ?: e.javaClass.simpleName).toString()
                 }
                 try {
-                    callback?.onResponse(response?.toString().orEmpty())
+                    callback?.onResponse(response)
                 } catch (_: RemoteException) {
                     // The caller went away.
                 }
@@ -78,7 +86,7 @@ abstract class AgentToolService : Service() {
         super.onDestroy()
     }
 
-    private suspend fun process(uid: Int, raw: String): JSONObject? {
+    private suspend fun process(uid: Int, raw: String, pieces: Boolean): JSONObject? {
         val req = try {
             JSONObject(raw)
         } catch (_: JSONException) {
@@ -129,7 +137,7 @@ abstract class AgentToolService : Service() {
             "tools/list" -> JsonRpc.result(id, JSONObject().put("tools", JSONArray().apply {
                 tools().forEach { put(it.toJson()) }
             }))
-            "tools/call" -> callTool(id, caller, app, params)
+            "tools/call" -> callTool(id, caller, app, params, pieces)
             AgentTools.METHOD_EVENTS -> if (!eventsEnabled()) {
                 JsonRpc.error(id, JsonRpc.NOT_ALLOWED, "$app has events for agents turned off. The user can turn them on in $app's settings.")
             } else {
@@ -140,7 +148,7 @@ abstract class AgentToolService : Service() {
         }
     }
 
-    private suspend fun callTool(id: Any?, caller: Caller, app: String, params: JSONObject): JSONObject {
+    private suspend fun callTool(id: Any?, caller: Caller, app: String, params: JSONObject, pieces: Boolean): JSONObject {
         val started = System.currentTimeMillis()
         val name = params.optString("name")
         val given = params.optJSONObject("arguments") ?: JSONObject()
@@ -173,7 +181,9 @@ abstract class AgentToolService : Service() {
             }
         }
         val result = try {
-            kotlinx.coroutines.withContext(AgentTools.callingAgent.asContextElement(caller.label)) { tool.run(args) }
+            kotlinx.coroutines.withContext(
+                AgentTools.callingAgent.asContextElement(caller.label) + AgentTools.largeResults.asContextElement(pieces),
+            ) { tool.run(args) }
         } catch (e: IllegalArgumentException) {
             ToolResult.error(e.message ?: "Invalid arguments")
         } catch (e: SecurityException) {

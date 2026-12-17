@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.13.0"
+    const val SDK_VERSION = "0.14.0"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
@@ -37,6 +37,15 @@ object AgentTools {
      */
     const val ARG_REASON = "reason"
 
+    /** Request for one piece of a response sent in pieces: params {id, index}. Not part of MCP. See [Parts]. */
+    const val METHOD_PART = "agenttools/part"
+
+    /** Key under a request's params._meta: true when the agent app can join a response sent in pieces. */
+    const val META_PARTS = "io.github.amandhakar.agenttools/parts"
+
+    /** Member of a response envelope that was sent in pieces: {id, count, length}. */
+    const val RESPONSE_PARTS = "agenttools/parts"
+
     /** Listed under capabilities.experimental by apps whose events are on. */
     const val CAPABILITY_EVENTS = "agentEvents"
 
@@ -54,6 +63,16 @@ object AgentTools {
      * or null outside a call. Lets an app show who is acting, like a "Claude is calling" notification.
      */
     fun callingAgentLabel(): String? = callingAgent.get()
+
+    internal val largeResults = ThreadLocal<Boolean?>()
+
+    /**
+     * Inside [AgentTool.run]: how many bytes of pictures and files this call's result may carry.
+     * [ToolResult.MAX_LARGE_RESULT_BYTES] when the agent app takes responses in pieces (SDK 0.14.0 and later),
+     * otherwise [ToolResult.MAX_IMAGE_BYTES]. Pass it to [ToolResult.withFiles] as maxBytes.
+     */
+    fun resultLimitBytes(): Int =
+        if (largeResults.get() == true) ToolResult.MAX_LARGE_RESULT_BYTES else ToolResult.MAX_IMAGE_BYTES
 
     private val NAME = Regex("^[a-zA-Z0-9_-]{1,48}$")
     internal fun checkName(name: String) =
@@ -96,8 +115,9 @@ class AgentTool(
 
 /**
  * What a tool returns: text for the model, plus the same data as JSON when there is some, plus optional
- * pictures (MCP image content) and files (MCP embedded resources). Pictures and files travel over a binder, so keep
- * them small: [MAX_IMAGE_BYTES] in all.
+ * pictures (MCP image content) and files (MCP embedded resources). Pictures and files travel over a binder:
+ * [MAX_IMAGE_BYTES] in all, or up to [MAX_LARGE_RESULT_BYTES] when the agent app takes responses in pieces
+ * ([AgentTools.resultLimitBytes]).
  */
 class ToolResult private constructor(
     val text: String,
@@ -120,6 +140,12 @@ class ToolResult private constructor(
         /** All pictures of one result together, before base64. The binder limit is about 1 MB of UTF-16. */
         const val MAX_IMAGE_BYTES = 300_000
 
+        /**
+         * Pictures and files of one result together when the agent app takes responses in pieces. The tool app holds
+         * the whole response in memory (about 3 times this as base64 text), and so does the agent app.
+         */
+        const val MAX_LARGE_RESULT_BYTES = 10 * 1024 * 1024
+
         fun text(text: String) = ToolResult(text, null, false)
         fun json(data: JSONObject) = ToolResult(data.toString(2), data, false)
         fun error(message: String) = ToolResult(message, null, true)
@@ -137,14 +163,22 @@ class ToolResult private constructor(
         }
 
         /**
-         * JSON plus files (and optionally pictures), sharing the [MAX_IMAGE_BYTES] limit, pictures first. Files past
-         * the limit are left out, and the JSON says how many were ("filesLeftOut").
+         * JSON plus files (and optionally pictures), sharing one limit, pictures first: [maxBytes], by default
+         * [MAX_IMAGE_BYTES]. Pass [AgentTools.resultLimitBytes] to allow up to [MAX_LARGE_RESULT_BYTES] for agent apps
+         * that take responses in pieces. Files past the limit are left out, and the JSON says how many were
+         * ("filesLeftOut").
          */
-        fun withFiles(data: JSONObject, files: List<File>, images: List<Image> = emptyList()): ToolResult {
-            var total = 0
-            val keptImages = images.takeWhile { total += it.bytes.size; total <= MAX_IMAGE_BYTES }
+        fun withFiles(
+            data: JSONObject,
+            files: List<File>,
+            images: List<Image> = emptyList(),
+            maxBytes: Int = MAX_IMAGE_BYTES,
+        ): ToolResult {
+            val limit = maxBytes.coerceIn(0, MAX_LARGE_RESULT_BYTES)
+            var total = 0L
+            val keptImages = images.takeWhile { total += it.bytes.size; total <= limit }
             val keptFiles = if (keptImages.size < images.size) emptyList() else
-                files.takeWhile { total += it.bytes.size; total <= MAX_IMAGE_BYTES }
+                files.takeWhile { total += it.bytes.size; total <= limit }
             val out = JSONObject(data.toString()).apply {
                 if (keptImages.size < images.size) put("imagesLeftOut", images.size - keptImages.size)
                 if (keptFiles.size < files.size) put("filesLeftOut", files.size - keptFiles.size)
