@@ -1,5 +1,15 @@
 package io.github.amandhakar.agentbridge
 
+import android.app.NotificationManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -17,6 +27,8 @@ import java.security.MessageDigest
 class BridgeService : Service() {
     companion object {
         const val CHANNEL = "connector"
+        /** How long a finished action stays in the notification before it shows the bridge as idle again. */
+        const val SHOW_RESULT_MS = 8_000L
         const val PORT = 8765
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
@@ -55,13 +67,22 @@ class BridgeService : Service() {
             startForeground(NOTIFICATION_ID, n)
         }
         startAll()
+        watchActivity()
         return START_STICKY
     }
 
     private fun startAll() {
         if (server == null) {
             val registry = (application as BridgeApp).registry
-            val handler = McpHandler(registry, BuildConfig.VERSION_NAME) { ActivityLog.record(applicationContext, it) }
+            val handler = McpHandler(
+                registry,
+                BuildConfig.VERSION_NAME,
+                onToolCall = {
+                    ActivityLog.record(applicationContext, it)
+                    LiveActivity.finished(registry, it.name, it.result, it.durationMs)
+                },
+                onToolStart = { LiveActivity.started(registry, it) },
+            )
             val prefs = Prefs(this)
             val s = HttpServer(PORT) { req -> route(req, handler, prefs.secret) }
             try {
@@ -146,24 +167,87 @@ class BridgeService : Service() {
 
     private fun same(a: String, b: String) = MessageDigest.isEqual(a.toByteArray(), b.toByteArray())
 
-    private fun notification(): Notification {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var watching: Job? = null
+
+    /** Redraws the ongoing notification as agent actions start and end, then back to idle after a few seconds. */
+    private fun watchActivity() {
+        if (watching != null) return
+        val nm = getSystemService(NotificationManager::class.java)
+        watching = scope.launch {
+            launch {
+                combine(LiveActivity.latest, LiveActivity.count) { a, _ -> a }.collect { action ->
+                    nm.notify(NOTIFICATION_ID, notification(action))
+                }
+            }
+            LiveActivity.latest.collectLatest { action ->
+                if (action != null && action.outcome != LiveActivity.Outcome.RUNNING) {
+                    delay(SHOW_RESULT_MS)
+                    LiveActivity.settle(action.at)
+                }
+            }
+        }
+    }
+
+    private fun notification(action: LiveActivity.Action? = null): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         val stop = PendingIntent.getService(
             this, 1, Intent(this, BridgeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
+        val n = LiveActivity.count.value
+        val title: String
+        val text: String
+        val chip: String
+        when (action?.outcome) {
+            LiveActivity.Outcome.RUNNING -> {
+                title = "${action.app}: ${action.tool}"
+                text = "Your AI agent is using ${action.app}."
+                chip = action.app
+            }
+            LiveActivity.Outcome.DONE -> {
+                title = "${action.app}: ${action.tool}"
+                text = "Done in ${seconds(action.ms)}."
+                chip = "Done"
+            }
+            LiveActivity.Outcome.FAILED -> {
+                title = "${action.app}: ${action.tool}"
+                text = "Didn't work. The agent got the reason."
+                chip = "Failed"
+            }
+            null -> {
+                title = "Agent Bridge is on"
+                text = if (n == 0) "Your AI agent can reach apps on this phone that you allowed."
+                else "Your AI agent can reach apps you allowed. $n ${if (n == 1) "action" else "actions"} so far."
+                chip = "On"
+            }
+        }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Connector is on")
-            .setContentText("Your AI agent can reach apps on this phone that you allowed.")
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(action != null)
+            .setWhen(action?.at ?: System.currentTimeMillis())
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            // Android 16 Live Updates: shown at the top of the shade, on the lock screen and as a status bar chip.
+            .setRequestPromotedOngoing(true)
+            .setShortCriticalText(chip)
             .addAction(0, "Turn off", stop)
             .build()
     }
 
+    private fun seconds(ms: Long): String =
+        if (ms < 1000) "under a second" else String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
+
     override fun onDestroy() {
+        scope.cancel()
+        watching = null
+        LiveActivity.reset()
         tunnel?.stop()
         tunnel = null
         server?.stop()

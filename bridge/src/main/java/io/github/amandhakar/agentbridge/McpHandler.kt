@@ -41,6 +41,7 @@ class McpHandler(
     private val backend: ToolBackend,
     private val version: String,
     private val onToolCall: (ToolCallRecord) -> Unit = {},
+    private val onToolStart: (String) -> Unit = {},
 ) {
     companion object {
         const val RESOURCE_NOT_FOUND = -32002
@@ -123,6 +124,7 @@ class McpHandler(
                 if (name.isEmpty()) return JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "Missing tool name")
                 val started = System.currentTimeMillis()
                 val arguments = params.optJSONObject("arguments") ?: JSONObject()
+                onToolStart(name)
                 val result = backend.callTool(name, arguments)
                 onToolCall(ToolCallRecord(name, arguments, result, started, System.currentTimeMillis() - started, ctx.session?.client))
                 JsonRpc.result(id, result)
