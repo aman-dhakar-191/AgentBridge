@@ -33,6 +33,27 @@ class ToolJsonTest {
         assertFalse(ToolResult.text("x").toJson().has("structuredContent"))
     }
 
+    @Test
+    fun imagesBecomeImageContent() {
+        val r = ToolResult.withImages(
+            org.json.JSONObject().put("count", 1),
+            listOf(ToolResult.Image(byteArrayOf(1, 2, 3), "image/jpeg")),
+        ).toJson()
+        val content = r.getJSONArray("content")
+        assertEquals(2, content.length())
+        assertEquals("image", content.getJSONObject(1).getString("type"))
+        assertEquals("AQID", content.getJSONObject(1).getString("data"))
+        assertEquals("image/jpeg", content.getJSONObject(1).getString("mimeType"))
+    }
+
+    @Test
+    fun imagesPastTheLimitAreLeftOut() {
+        val big = ByteArray(ToolResult.MAX_IMAGE_BYTES / 2 + 1)
+        val r = ToolResult.withImages(org.json.JSONObject(), listOf(ToolResult.Image(big), ToolResult.Image(big)))
+        assertEquals(1, r.images.size)
+        assertEquals(1, r.structured!!.getInt("imagesLeftOut"))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun badNameRejected() {
         AgentTool("has space", "x") { ToolResult.text("") }
