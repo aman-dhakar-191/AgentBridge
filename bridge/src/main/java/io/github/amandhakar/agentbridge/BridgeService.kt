@@ -290,8 +290,11 @@ class BridgeService : Service() {
             .setShowWhen(true)
             .setWhen(action.at)
             .setCategory(Notification.CATEGORY_PROGRESS)
-            .setShortCriticalText(chip)
-            .addExtras(Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+            // Notification.EXTRA_REQUEST_PROMOTED_ONGOING and EXTRA_SHORT_CRITICAL_TEXT, by their keys, as Island Lab does.
+            .addExtras(Bundle().apply {
+                putBoolean("android.requestPromotedOngoing", true)
+                putCharSequence("android.shortCriticalText", chip)
+            })
             .build()
     }
 
