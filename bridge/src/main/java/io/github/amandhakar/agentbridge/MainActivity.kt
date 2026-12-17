@@ -535,5 +535,9 @@ private fun PopupSettings(serverOn: Boolean) {
     }, enabled = serverOn) {
         Text(if (serverOn) "Test pop-up" else "Turn the connector on to test")
     }
-    Text("Test pop-up waits 8 s, then runs 3 sample actions 5 s apart, so you can go to another app or lock the screen to see them.", style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = {
+        PopupProbe.run(testContext)
+        android.widget.Toast.makeText(testContext, "Starting in 8 s. Switch to another app now.", android.widget.Toast.LENGTH_LONG).show()
+    }) { Text("Test like Island Lab") }
+    Text("Test pop-up waits 8 s, then runs 3 sample actions 5 s apart, so you can go to another app or lock the screen to see them. Test like Island Lab runs a copy of Island Lab test I straight from this app.", style = MaterialTheme.typography.bodySmall)
 }

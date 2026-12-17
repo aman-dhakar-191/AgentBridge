@@ -34,7 +34,11 @@ class BridgeService : Service() {
         /** The quiet, collapsed notification while no agent is acting. */
         const val CHANNEL = "connector"
         /** The expanded notification while an agent action runs and just after, set to pop up on screen. */
-        const val ACTIONS_CHANNEL = "agent_actions"
+        const val ACTIONS_CHANNEL = "agent_actions_live"
+        /** The channel before 0.12.3; deleted so a phone-side setting on it can't hold back the pop-up. */
+        const val OLD_ACTIONS_CHANNEL = "agent_actions"
+        const val LIVE_GROUP = "agent_action"
+        const val CONNECTOR_GROUP = "connector"
         /** How long the notification stays expanded after the latest action before it shrinks again. */
         const val SHRINK_AFTER_MS = 3_000L
         /** How long a quick action's running state stays up before its result replaces it. */
@@ -362,6 +366,7 @@ class BridgeService : Service() {
                         if (wait > 0) delay(wait)
                     }
                     nm.notify(LIVE_ID, live(action, alert = fresh))
+                    if (fresh) logPopup(nm)
                     if (fresh) {
                         alerted = action.serial
                         alertedAt = System.currentTimeMillis()
@@ -405,6 +410,7 @@ class BridgeService : Service() {
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setGroup(CONNECTOR_GROUP)
             .addAction(0, "Turn off", stopIntent())
             .build()
     }
@@ -444,6 +450,7 @@ class BridgeService : Service() {
             .setShowWhen(true)
             .setWhen(action.at)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setGroup(LIVE_GROUP)
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(chip)
         if (running) b.setProgress(100, 0, true) else b.setProgress(100, 100, false)
@@ -469,12 +476,21 @@ class BridgeService : Service() {
             .setShowWhen(true)
             .setWhen(action.at)
             .setCategory(Notification.CATEGORY_PROGRESS)
+            // Its own group, so Android never bundles it with the bridge's own notification (a bundled one may not pop up).
+            .setGroup(LIVE_GROUP)
             // Notification.EXTRA_REQUEST_PROMOTED_ONGOING and EXTRA_SHORT_CRITICAL_TEXT, by their keys, as Island Lab does.
             .addExtras(Bundle().apply {
                 putBoolean("android.requestPromotedOngoing", true)
                 putCharSequence("android.shortCriticalText", chip)
             })
             .build()
+    }
+
+    /** Writes to the Console what Android was told, so a missing pop-up can be traced to a setting. */
+    private fun logPopup(nm: NotificationManager) {
+        val importance = nm.getNotificationChannel(ACTIONS_CHANNEL)?.importance ?: -1
+        val live = if (Build.VERSION.SDK_INT >= 36) nm.canPostPromotedNotifications().toString() else "n/a"
+        BridgeState.logMcp("Pop-up posted (Agent actions importance $importance, Live Updates allowed $live)")
     }
 
     private fun seconds(ms: Long): String =

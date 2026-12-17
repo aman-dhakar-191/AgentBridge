@@ -20,6 +20,7 @@ class BridgeApp : Application() {
                 description = "Shown, small and silent, while the connector is on and no agent is acting"
             },
         )
+        nm.deleteNotificationChannel(BridgeService.OLD_ACTIONS_CHANNEL)
         nm.createNotificationChannel(
             NotificationChannel(BridgeService.ACTIONS_CHANNEL, "Agent actions", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Pops up while an AI agent uses an app on this phone"
