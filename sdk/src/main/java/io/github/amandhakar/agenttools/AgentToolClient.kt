@@ -89,12 +89,21 @@ class AgentToolClient(
         params: JSONObject = JSONObject(),
         waitMs: Long = timeoutMs,
     ): JSONObject {
-        val message = JsonRpc.request(ids.getAndIncrement(), method, params).toString()
-        val raw = try {
+        val message = JsonRpc.request(ids.getAndIncrement(), method, Parts.flag(params)).toString()
+        val first = try {
             send(provider, message, waitMs)
         } catch (_: DeadObjectException) {
             drop(provider.component)
             send(provider, message, waitMs)
+        }
+        // A big response (a video, say) comes in pieces: fetch and join them. Each piece is small and quick.
+        val raw = Parts.join(first) { key, index ->
+            send(
+                provider,
+                JsonRpc.request(ids.getAndIncrement(), AgentTools.METHOD_PART, JSONObject().put("id", key).put("index", index))
+                    .toString(),
+                PART_WAIT_MS,
+            )
         }
         return JSONObject(raw)
     }
@@ -248,6 +257,7 @@ class AgentToolClient(
         private const val PING_TIMEOUT_MS = 3_000L
         private const val SLOW_PING_MS = 300L
         private const val KEEP_AWAKE_EVERY_MS = 3_000L
+        private const val PART_WAIT_MS = 15_000L
     }
 
     private class Connection : ServiceConnection {
