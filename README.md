@@ -31,7 +31,7 @@ ivy("https://github.com/aman-dhakar-191/AgentBridge/releases/download/") {
     content { includeGroup("aman-dhakar-191") }
 }
 // app/build.gradle.kts (the SDK also needs kotlinx-coroutines-android and androidx core-ktx):
-implementation("aman-dhakar-191:agent-tools-sdk:0.7.0@aar")
+implementation("aman-dhakar-191:agent-tools-sdk:0.13.0@aar")
 ```
 
 Extend `AgentToolService`, return your `AgentTool`s, and declare the service with the
@@ -39,6 +39,9 @@ Extend `AgentToolService`, return your `AgentTool`s, and declare the service wit
 
 A tool can return small pictures with `ToolResult.withImages(json, images)` (from SDK 0.7.0). They reach the agent as
 MCP image content through the bridge. Keep them small (300 KB in all per result), since they travel over a binder.
+From SDK 0.13.0, `ToolResult.withFiles(json, files)` sends other small files, such as a short video clip, as MCP
+embedded resources (`{type: "resource", resource: {uri, mimeType, blob}}`) under the same 300 KB limit. Whether an
+agent can use a video or audio file depends on the agent; most models read pictures but not video.
 
 To let agents hear about things that happened in your app (a missed call, a new order), return your settings switch
 from `eventsEnabled()` and call `AgentEvents.record(context, type, title, data)`. Agent Bridge offers them as
