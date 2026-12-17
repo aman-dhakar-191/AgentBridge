@@ -34,6 +34,10 @@ class BridgeService : Service() {
         const val SHRINK_AFTER_MS = 3_000L
         const val PORT = 8765
         private const val NOTIFICATION_ID = 1
+        /** A short notice posted fresh for each agent action, so it pops up every time. */
+        private const val POP_ID = 2
+        /** How long that notice stays before it goes away by itself. */
+        private const val POP_MS = 4_000L
         private const val ACTION_STOP = "stop"
         private const val KEEP_ALIVE_MS = 20_000L
 
@@ -174,21 +178,32 @@ class BridgeService : Service() {
     private var watching: Job? = null
 
     /**
-     * Redraws the ongoing notification as agent actions start and end. It pops up and expands while an action runs,
-     * then shrinks back to the quiet one 3 seconds after the latest action ends. It pops up only when it was shrunk, so
-     * an agent's back-to-back calls update it in place instead of popping up each time. Android won't let it go away entirely, since
-     * the bridge needs a notification to keep running.
+     * Redraws the ongoing notification as agent actions start and end. It expands while an action runs, then shrinks
+     * back to the quiet one 3 seconds after the latest action ends. Android won't let it go away entirely, since the
+     * bridge needs a notification to keep running.
+     *
+     * Android and HyperOS pop up an update to a notification that's already showing only the first time, if at all, so
+     * each action that starts also posts a fresh short notice (cancelled first, so it counts as new), which goes away
+     * by itself after a few seconds.
      */
     private fun watchActivity() {
         if (watching != null) return
         val nm = getSystemService(NotificationManager::class.java)
         watching = scope.launch {
             launch {
-                var shrunk = true
                 combine(LiveActivity.latest, LiveActivity.count) { a, _ -> a }.collect { action ->
-                    val popUp = shrunk && action?.outcome == LiveActivity.Outcome.RUNNING
-                    nm.notify(NOTIFICATION_ID, notification(action, popUp))
-                    shrunk = action == null
+                    nm.notify(NOTIFICATION_ID, notification(action))
+                }
+            }
+            launch {
+                LiveActivity.latest.collect { action ->
+                    when {
+                        action == null -> nm.cancel(POP_ID)
+                        action.outcome == LiveActivity.Outcome.RUNNING -> {
+                            nm.cancel(POP_ID)
+                            nm.notify(POP_ID, popNotice(action))
+                        }
+                    }
                 }
             }
             LiveActivity.latest.collectLatest { action ->
@@ -200,7 +215,26 @@ class BridgeService : Service() {
         }
     }
 
-    private fun notification(action: LiveActivity.Action? = null, popUp: Boolean = false): Notification {
+    /** The fresh notice for one action: app and action only, never arguments or results. */
+    private fun popNotice(action: LiveActivity.Action): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, ACTIONS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("${action.app}: ${action.tool}")
+            .setContentText("Your AI agent is using ${action.app}.")
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setTimeoutAfter(POP_MS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setWhen(action.at)
+            .setShowWhen(true)
+            .build()
+    }
+
+    private fun notification(action: LiveActivity.Action? = null): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -241,15 +275,15 @@ class BridgeService : Service() {
                 chip = "Failed"
             }
         }
-        return NotificationCompat.Builder(this, ACTIONS_CHANNEL)
+        return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setOngoing(true)
-            // Pop up on screen only when it expands from the shrunk state; later updates change it in place.
-            .setOnlyAlertOnce(!popUp)
+            // The fresh notice pops up; this one only changes in place.
+            .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setShowWhen(true)
             .setWhen(action.at)
@@ -266,6 +300,7 @@ class BridgeService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        getSystemService(NotificationManager::class.java).cancel(POP_ID)
         watching = null
         LiveActivity.reset()
         tunnel?.stop()
