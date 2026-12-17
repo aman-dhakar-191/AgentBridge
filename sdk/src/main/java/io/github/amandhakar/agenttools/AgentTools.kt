@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.4.0"
+    const val SDK_VERSION = "0.7.0"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
@@ -94,16 +94,50 @@ class AgentTool(
     }
 }
 
-/** What a tool returns: text for the model, plus the same data as JSON when there is some. */
-class ToolResult private constructor(val text: String, val structured: JSONObject?, val isError: Boolean) {
+/**
+ * What a tool returns: text for the model, plus the same data as JSON when there is some, plus optional
+ * pictures (MCP image content). Pictures travel over a binder, so keep them small: [MAX_IMAGE_BYTES] in all.
+ */
+class ToolResult private constructor(
+    val text: String,
+    val structured: JSONObject?,
+    val isError: Boolean,
+    val images: List<Image> = emptyList(),
+) {
+    /** One picture: the encoded bytes (JPEG, PNG or WebP) and their MIME type. */
+    class Image(val bytes: ByteArray, val mimeType: String = "image/jpeg")
+
     companion object {
+        /** All pictures of one result together, before base64. The binder limit is about 1 MB of UTF-16. */
+        const val MAX_IMAGE_BYTES = 300_000
+
         fun text(text: String) = ToolResult(text, null, false)
         fun json(data: JSONObject) = ToolResult(data.toString(2), data, false)
         fun error(message: String) = ToolResult(message, null, true)
+
+        /**
+         * JSON plus pictures. Pictures past [MAX_IMAGE_BYTES] in all are left out, and the text says how many were.
+         */
+        fun withImages(data: JSONObject, images: List<Image>): ToolResult {
+            var total = 0
+            val kept = images.takeWhile { total += it.bytes.size; total <= MAX_IMAGE_BYTES }
+            val out = if (kept.size < images.size) {
+                JSONObject(data.toString()).put("imagesLeftOut", images.size - kept.size)
+            } else data
+            return ToolResult(out.toString(2), out, false, kept)
+        }
     }
 
     internal fun toJson(): JSONObject = JSONObject().apply {
-        put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+        put("content", JSONArray().apply {
+            put(JSONObject().put("type", "text").put("text", text))
+            images.forEach { img ->
+                put(JSONObject()
+                    .put("type", "image")
+                    .put("data", java.util.Base64.getEncoder().encodeToString(img.bytes))
+                    .put("mimeType", img.mimeType))
+            }
+        })
         if (structured != null) put("structuredContent", structured)
         put("isError", isError)
     }
