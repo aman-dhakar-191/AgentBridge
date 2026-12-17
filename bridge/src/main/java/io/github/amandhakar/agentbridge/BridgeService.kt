@@ -31,7 +31,7 @@ class BridgeService : Service() {
         /** The expanded notification while an agent action runs and just after, set to pop up on screen. */
         const val ACTIONS_CHANNEL = "agent_actions"
         /** How long the notification stays expanded after the latest action before it shrinks again. */
-        const val SHRINK_AFTER_MS = 60_000L
+        const val SHRINK_AFTER_MS = 3_000L
         const val PORT = 8765
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
@@ -175,7 +175,8 @@ class BridgeService : Service() {
 
     /**
      * Redraws the ongoing notification as agent actions start and end. It pops up and expands while an action runs,
-     * then shrinks back to the quiet one after a minute with no calls. Android won't let it go away entirely, since
+     * then shrinks back to the quiet one 3 seconds after the latest action ends. It pops up only when it was shrunk, so
+     * an agent's back-to-back calls update it in place instead of popping up each time. Android won't let it go away entirely, since
      * the bridge needs a notification to keep running.
      */
     private fun watchActivity() {
@@ -183,8 +184,11 @@ class BridgeService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         watching = scope.launch {
             launch {
+                var shrunk = true
                 combine(LiveActivity.latest, LiveActivity.count) { a, _ -> a }.collect { action ->
-                    nm.notify(NOTIFICATION_ID, notification(action))
+                    val popUp = shrunk && action?.outcome == LiveActivity.Outcome.RUNNING
+                    nm.notify(NOTIFICATION_ID, notification(action, popUp))
+                    shrunk = action == null
                 }
             }
             LiveActivity.latest.collectLatest { action ->
@@ -196,7 +200,7 @@ class BridgeService : Service() {
         }
     }
 
-    private fun notification(action: LiveActivity.Action? = null): Notification {
+    private fun notification(action: LiveActivity.Action? = null, popUp: Boolean = false): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -244,8 +248,8 @@ class BridgeService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setOngoing(true)
-            // Pop up on screen when an action starts; the result then updates it in place without popping up again.
-            .setOnlyAlertOnce(action.outcome != LiveActivity.Outcome.RUNNING)
+            // Pop up on screen only when it expands from the shrunk state; later updates change it in place.
+            .setOnlyAlertOnce(!popUp)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setShowWhen(true)
             .setWhen(action.at)
