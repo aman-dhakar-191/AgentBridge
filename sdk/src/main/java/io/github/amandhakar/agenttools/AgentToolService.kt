@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
 import android.os.RemoteException
+import android.os.TransactionTooLargeException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -72,6 +73,16 @@ abstract class AgentToolService : Service() {
                 }
                 try {
                     callback?.onResponse(response)
+                } catch (_: TransactionTooLargeException) {
+                    // Too big for one binder call (an agent app that can't take pieces, or a huge tool list). Say so,
+                    // instead of leaving the caller to wait until it times out.
+                    try {
+                        callback?.onResponse(JsonRpc.error(
+                            Parts.requestId(raw), JsonRpc.INTERNAL_ERROR,
+                            "${serverName()}'s answer was too big to send (${response.length / 1000}K characters). " +
+                                "Ask for less, or use an agent app built with Agent Tools SDK 0.14.0 or later.",
+                        ).toString())
+                    } catch (_: RemoteException) {}
                 } catch (_: RemoteException) {
                     // The caller went away.
                 }

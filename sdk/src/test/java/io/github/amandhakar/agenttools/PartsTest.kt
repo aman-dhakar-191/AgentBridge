@@ -78,6 +78,12 @@ class PartsTest {
         assertEquals(1, ToolResult.withFiles(JSONObject(), listOf(big)).structured!!.getInt("filesLeftOut"))
         val r = ToolResult.withFiles(JSONObject(), listOf(big), maxBytes = ToolResult.MAX_LARGE_RESULT_BYTES)
         assertEquals(1, r.files.size)
-        assertEquals(ToolResult.MAX_IMAGE_BYTES, AgentTools.resultLimitBytes())
+        assertEquals(ToolResult.MAX_SINGLE_CALL_BYTES, AgentTools.resultLimitBytes())
+        AgentTools.largeResults.set(true)
+        try {
+            assertEquals(1, ToolResult.withFiles(JSONObject(), listOf(big)).files.size)
+        } finally {
+            AgentTools.largeResults.remove()
+        }
     }
 }

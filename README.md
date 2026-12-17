@@ -31,7 +31,7 @@ ivy("https://github.com/aman-dhakar-191/AgentBridge/releases/download/") {
     content { includeGroup("aman-dhakar-191") }
 }
 // app/build.gradle.kts (the SDK also needs kotlinx-coroutines-android and androidx core-ktx):
-implementation("aman-dhakar-191:agent-tools-sdk:0.14.0@aar")
+implementation("aman-dhakar-191:agent-tools-sdk:0.14.2@aar")
 ```
 
 Extend `AgentToolService`, return your `AgentTool`s, and declare the service with the
@@ -48,7 +48,9 @@ From SDK 0.14.0, a big response travels in pieces of 100,000 characters: the age
 `params._meta["io.github.amandhakar.agenttools/parts"] = true`, the tool app keeps a long response for up to 2
 minutes and answers with `{"agenttools/parts": {id, count, length}}`, and the agent app fetches each piece with the
 `agenttools/part` request and joins them. Pass `maxBytes = AgentTools.resultLimitBytes()` to `withFiles` to send up to
-10 MB of files to agent apps that take pieces (Agent Bridge 0.14.0 and later); older agent apps still get 300 KB.
+10 MB of files to agent apps that take pieces (Agent Bridge 0.14.0 and later); older agent apps get 170 KB, which is
+what really fits in one binder reply (0.14.2 makes this the default and answers with an error, not silence, when a
+reply is too big).
 Apps on either side built with older SDKs keep working, since neither side sends pieces unless both can.
 
 To let agents hear about things that happened in your app (a missed call, a new order), return your settings switch
