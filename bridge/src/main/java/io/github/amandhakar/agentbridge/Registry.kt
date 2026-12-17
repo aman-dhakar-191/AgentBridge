@@ -38,7 +38,9 @@ data class ProviderStatus(
 
 /** Finds the apps that offer tools, keeps their tool lists, and routes calls to them. */
 class Registry(context: Context) : ToolBackend {
-    private val client = AgentToolClient(context)
+    private val client = AgentToolClient(context, onWake = { app, ms, woke ->
+        BridgeState.logMcp(if (woke) "$app was asleep; woke it in $ms ms" else "$app didn't wake after $ms ms of pings")
+    })
     private val seen = context.getSharedPreferences("events_seen", Context.MODE_PRIVATE)
     private val lock = Mutex()
     private val _status = MutableStateFlow<List<ProviderStatus>>(emptyList())

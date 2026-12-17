@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.7.0"
+    const val SDK_VERSION = "0.11.0"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"

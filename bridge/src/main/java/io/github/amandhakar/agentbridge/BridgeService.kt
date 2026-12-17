@@ -33,6 +33,8 @@ class BridgeService : Service() {
         const val ACTIONS_CHANNEL = "agent_actions"
         /** How long the notification stays expanded after the latest action before it shrinks again. */
         const val SHRINK_AFTER_MS = 3_000L
+        /** How long a quick action's running state stays up before its result replaces it. */
+        private const val MIN_RUNNING_SHOWN_MS = 1_200L
         const val PORT = 8765
         private const val NOTIFICATION_ID = 1
         /** The one live notification for agent actions, shown while an agent is acting and updated in place. */
@@ -190,9 +192,28 @@ class BridgeService : Service() {
                 LiveActivity.count.collect { nm.notify(NOTIFICATION_ID, notification()) }
             }
             launch {
+                // Most read calls end in well under a second, and a StateFlow keeps only its newest value, so the
+                // "running" state of a quick call was often never seen and its result was posted without an alert:
+                // nothing popped up. So alert on every action not shown yet, whatever state it arrives in, and keep
+                // a running action up for a moment before its result replaces it.
+                var alerted = -1
+                var alertedAt = 0L
                 LiveActivity.latest.collect { action ->
-                    if (action == null) nm.cancel(LIVE_ID)
-                    else nm.notify(LIVE_ID, live(action, alert = action.outcome == LiveActivity.Outcome.RUNNING))
+                    if (action == null) {
+                        nm.cancel(LIVE_ID)
+                        alerted = -1
+                        return@collect
+                    }
+                    val fresh = action.serial != alerted
+                    if (!fresh && action.outcome != LiveActivity.Outcome.RUNNING) {
+                        val wait = MIN_RUNNING_SHOWN_MS - (System.currentTimeMillis() - alertedAt)
+                        if (wait > 0) delay(wait)
+                    }
+                    nm.notify(LIVE_ID, live(action, alert = fresh))
+                    if (fresh) {
+                        alerted = action.serial
+                        alertedAt = System.currentTimeMillis()
+                    }
                 }
             }
             LiveActivity.latest.collectLatest { action ->

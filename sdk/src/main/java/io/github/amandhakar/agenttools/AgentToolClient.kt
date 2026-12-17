@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,6 +48,8 @@ class AgentToolClient(
     context: Context,
     private val timeoutMs: Long = 150_000,
     private val idleMs: Long = DEFAULT_IDLE_MS,
+    /** Optional: told when an app had to be woken, for the agent app's own log. */
+    private val onWake: ((label: String, ms: Long, woke: Boolean) -> Unit)? = null,
 ) : Closeable {
     private val ctx = context.applicationContext
     private val ids = AtomicLong(1)
@@ -132,13 +135,30 @@ class AgentToolClient(
                     drop(provider.component)
                     throw AgentToolException(JsonRpc.TIMEOUT, "${provider.label} didn't start within ${BIND_TIMEOUT_MS / 1000} seconds.")
                 }
+            // Requests are oneway, and some phones (HyperOS's freezer, for one) leave a oneway call queued in a frozen
+            // app until something else thaws it, while a plain sync call thaws it. So ping first, a sync no-op that
+            // libbinder answers without the app's code, and the app is awake before the request lands.
+            wake(provider, service)
             val reply = CompletableDeferred<String>()
             service.handle(message, object : IAgentToolCallback.Stub() {
                 override fun onResponse(response: String?) {
                     reply.complete(response.orEmpty())
                 }
             })
-            return withTimeoutOrNull(waitMs) { reply.await() }
+            // Keep it awake while the request runs, in case the phone freezes it again mid-request. Only while a
+            // request is waiting, so nothing runs when no agent is calling.
+            val keepAwake = scope.launch {
+                while (true) {
+                    delay(KEEP_AWAKE_EVERY_MS)
+                    ping(service)
+                }
+            }
+            val answer = try {
+                withTimeoutOrNull(waitMs) { reply.await() }
+            } finally {
+                keepAwake.cancel()
+            }
+            return answer
                 ?: throw AgentToolException(
                     JsonRpc.TIMEOUT,
                     "${provider.label} didn't answer within ${waitMs / 1000} seconds. It may be asleep or offline; try again.",
@@ -149,6 +169,28 @@ class AgentToolClient(
             scheduleIdleClose(provider.component, c)
         }
     }
+
+    /** Pings [service] until it answers, a few times, so a frozen app is thawed before a request is sent to it. */
+    private suspend fun wake(provider: ToolProvider, service: IAgentToolService) {
+        val started = System.currentTimeMillis()
+        repeat(WAKE_TRIES) { attempt ->
+            if (ping(service)) {
+                val ms = System.currentTimeMillis() - started
+                if (attempt > 0 || ms > SLOW_PING_MS) onWake?.invoke(provider.label, ms, true)
+                return
+            }
+            if (!service.asBinder().isBinderAlive) return
+            delay(WAKE_RETRY_MS)
+        }
+        onWake?.invoke(provider.label, System.currentTimeMillis() - started, false)
+    }
+
+    /** One sync ping on a background thread; false when it fails or takes too long. */
+    private suspend fun ping(service: IAgentToolService): Boolean = withTimeoutOrNull(PING_TIMEOUT_MS) {
+        runInterruptible(Dispatchers.IO) {
+            try { service.asBinder().pingBinder() } catch (_: Exception) { false }
+        }
+    } ?: false
 
     /** The open connection to [component], binding it if needed. */
     private suspend fun connection(component: ComponentName): Connection = lock.withLock {
@@ -201,6 +243,11 @@ class AgentToolClient(
         /** How long a connection stays open after the latest request to it. */
         const val DEFAULT_IDLE_MS = 5 * 60_000L
         private const val BIND_TIMEOUT_MS = 10_000L
+        private const val WAKE_TRIES = 4
+        private const val WAKE_RETRY_MS = 500L
+        private const val PING_TIMEOUT_MS = 3_000L
+        private const val SLOW_PING_MS = 300L
+        private const val KEEP_AWAKE_EVERY_MS = 3_000L
     }
 
     private class Connection : ServiceConnection {
