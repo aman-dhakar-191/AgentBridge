@@ -12,7 +12,10 @@ import org.json.JSONObject
 object LiveActivity {
     enum class Outcome { RUNNING, DONE, FAILED }
 
-    data class Action(val app: String, val tool: String, val outcome: Outcome, val ms: Long, val at: Long)
+    /** [serial] counts started actions, so the notification can tell a new action from the result of one it showed. */
+    data class Action(val app: String, val tool: String, val outcome: Outcome, val ms: Long, val at: Long, val serial: Int = 0)
+
+    private val starts = java.util.concurrent.atomic.AtomicInteger()
 
     /** The latest action, or null when the notification should show the bridge as idle. */
     val latest = MutableStateFlow<Action?>(null)
@@ -26,7 +29,7 @@ object LiveActivity {
     fun started(registry: Registry, publicName: String) {
         val (app, tool) = describe(registry, publicName)
         running.update { it + 1 }
-        latest.value = Action(app, tool, Outcome.RUNNING, 0, System.currentTimeMillis())
+        latest.value = Action(app, tool, Outcome.RUNNING, 0, System.currentTimeMillis(), starts.incrementAndGet())
     }
 
     fun finished(registry: Registry, publicName: String, result: JSONObject, ms: Long) {
@@ -34,7 +37,7 @@ object LiveActivity {
         running.update { (it - 1).coerceAtLeast(0) }
         count.update { it + 1 }
         val failed = result.optBoolean("isError", false)
-        latest.value = Action(app, tool, if (failed) Outcome.FAILED else Outcome.DONE, ms, System.currentTimeMillis())
+        latest.value = Action(app, tool, if (failed) Outcome.FAILED else Outcome.DONE, ms, System.currentTimeMillis(), starts.get())
     }
 
     /** Back to the idle line, unless another call started meanwhile. */

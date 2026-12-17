@@ -15,7 +15,7 @@ android {
     defaultConfig {
         applicationId = "io.github.amandhakar.agentbridge"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = appVersionCode
         versionName = appVersionName
         // cloudflared is built for 64-bit ARM phones only (scripts/build-cloudflared.sh).
