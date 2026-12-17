@@ -46,16 +46,26 @@ object LiveActivity {
     }
 
     /** A sample action for the "Test pop-up" button: shows running, then done 1.5 s later. Not counted. */
+    /** Waits [TEST_WAIT_MS] so you can leave the app, then runs a few sample actions [TEST_GAP_MS] apart. */
     fun test() {
-        val serial = starts.incrementAndGet()
-        val at = System.currentTimeMillis()
-        latest.value = Action("Agent Bridge", "Test pop-up", Outcome.RUNNING, 0, at, serial)
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            if (latest.value?.serial == serial) {
-                latest.value = Action("Agent Bridge", "Test pop-up", Outcome.DONE, 1_500, System.currentTimeMillis(), serial)
-            }
-        }, 1_500)
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val samples = listOf("Test action 1", "Test action 2", "Test action 3")
+        samples.forEachIndexed { i, title ->
+            val startAt = TEST_WAIT_MS + i * TEST_GAP_MS
+            main.postDelayed({
+                val serial = starts.incrementAndGet()
+                latest.value = Action("Agent Bridge", title, Outcome.RUNNING, 0, System.currentTimeMillis(), serial)
+                main.postDelayed({
+                    if (latest.value?.serial == serial) {
+                        latest.value = Action("Agent Bridge", title, Outcome.DONE, 1_500, System.currentTimeMillis(), serial)
+                    }
+                }, 1_500)
+            }, startAt)
+        }
     }
+
+    const val TEST_WAIT_MS = 8_000L
+    const val TEST_GAP_MS = 5_000L
 
     fun reset() {
         latest.value = null

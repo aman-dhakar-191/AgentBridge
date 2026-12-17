@@ -528,7 +528,12 @@ private fun PopupSettings(serverOn: Boolean) {
             }
         }) { Text("Live notifications") }
     }
-    Button(onClick = { LiveActivity.test() }, enabled = serverOn) {
+    val testContext = androidx.compose.ui.platform.LocalContext.current
+    Button(onClick = {
+        LiveActivity.test()
+        android.widget.Toast.makeText(testContext, "Starting in 8 s. Switch to another app now to watch 3 test actions.", android.widget.Toast.LENGTH_LONG).show()
+    }, enabled = serverOn) {
         Text(if (serverOn) "Test pop-up" else "Turn the connector on to test")
     }
+    Text("Test pop-up waits 8 s, then runs 3 sample actions 5 s apart, so you can go to another app or lock the screen to see them.", style = MaterialTheme.typography.bodySmall)
 }
