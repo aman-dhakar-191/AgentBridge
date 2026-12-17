@@ -49,6 +49,21 @@
                 android:value="Runs a local MCP server and its tunnel so the user's AI agent can reach apps on this phone" />
         </service>
 
+        <!-- Quick Settings tile: turns the connector on or off. -->
+        <service
+            android:name=".BridgeTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="Agent Bridge"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
         <!-- Apps the user allowed say "I recorded an event" here. The message carries no content. -->
         <receiver
             android:name=".EventsReceiver"

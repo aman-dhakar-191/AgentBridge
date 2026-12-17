@@ -32,4 +32,19 @@ class Prefs(context: Context) {
     var wantOn: Boolean
         get() = p.getBoolean("want_on", false)
         set(v) = p.edit().putBoolean("want_on", v).apply()
+
+    /** Minutes of screen off before the tunnel pauses (resumes on unlock). 0 = never pause for this. */
+    var pauseAfterScreenOffMin: Int
+        get() = p.getInt("pause_screen_off_min", 30)
+        set(v) { p.edit().putInt("pause_screen_off_min", v).apply(); BridgeState.settingsChanged.value++ }
+
+    /** Battery percent at or below which the tunnel pauses while not charging. 0 = never pause for this. */
+    var pauseBelowBatteryPct: Int
+        get() = p.getInt("pause_battery_pct", 20)
+        set(v) { p.edit().putInt("pause_battery_pct", v).apply(); BridgeState.settingsChanged.value++ }
+
+    /** The old behaviour: hold the phone awake the whole time the connector is on. Off by default. */
+    var keepAwakeAlways: Boolean
+        get() = p.getBoolean("keep_awake_always", false)
+        set(v) { p.edit().putBoolean("keep_awake_always", v).apply(); BridgeState.settingsChanged.value++ }
 }

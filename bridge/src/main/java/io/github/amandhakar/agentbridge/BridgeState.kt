@@ -16,6 +16,12 @@ object BridgeState {
     val activity = MutableStateFlow<List<io.github.amandhakar.agenttools.AgentActivityLog.Entry>>(emptyList())
     val tunnelLog = MutableStateFlow<List<String>>(emptyList())
 
+    /** Why the tunnel is paused to save battery ("screen off", "low battery"), or null while it isn't. */
+    val paused = MutableStateFlow<String?>(null)
+
+    /** Bumped when a battery setting changes, so the running service applies it. */
+    val settingsChanged = MutableStateFlow(0)
+
     /** What MCP clients did with sessions, subscriptions and event streams, for the Console tab. */
     val mcpLog = MutableStateFlow<List<String>>(emptyList())
 

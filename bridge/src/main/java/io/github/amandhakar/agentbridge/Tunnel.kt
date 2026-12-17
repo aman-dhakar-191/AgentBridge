@@ -160,7 +160,8 @@ class Tunnel(private val context: Context, private val port: Int) {
                 AddressCheck.Dns.UNKNOWN ->
                     if (!wasLive) set(gen, false, "Registered, couldn't check the public address (no answer from public DNS)")
             }
-            if (!sleep(if (wasLive) 120_000 else 15_000)) return
+            // Once live, a check every 10 minutes is plenty, and each one wakes the radio.
+            if (!sleep(if (wasLive) 600_000 else 15_000)) return
         }
     }
 

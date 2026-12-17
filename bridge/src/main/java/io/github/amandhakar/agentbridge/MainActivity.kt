@@ -73,11 +73,17 @@ import java.text.DateFormat
 import java.util.Date
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_START = "start_connector"
+    }
+
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        // Opened from the Quick Settings tile on a phone that wouldn't let the tile start the connector itself.
+        if (intent?.getBooleanExtra(EXTRA_START, false) == true) BridgeService.start(this)
         val registry = (application as BridgeApp).registry
         setContent {
             val dark = isSystemInDarkTheme()
@@ -369,6 +375,9 @@ private fun ConnectorTab() {
     }
 
     HorizontalDivider()
+    BatterySettings(prefs)
+
+    HorizontalDivider()
     Text("Fixed address (optional)", style = MaterialTheme.typography.titleMedium)
     Text(
         "With a free Cloudflare account and a domain on it: in Cloudflare's Zero Trust dashboard, create a tunnel, " +
@@ -416,6 +425,54 @@ private fun ConnectorTab() {
     if (showLog) {
         SelectionContainer {
             Text(log.takeLast(60).joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+private fun BatterySettings(prefs: Prefs) {
+    val paused by BridgeState.paused.collectAsStateWithLifecycle()
+    var screenMin by remember { mutableIntStateOf(prefs.pauseAfterScreenOffMin) }
+    var batteryPct by remember { mutableIntStateOf(prefs.pauseBelowBatteryPct) }
+    var awake by remember { mutableStateOf(prefs.keepAwakeAlways) }
+    Text("Battery", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "While paused, Claude can't reach your apps. Agent Bridge keeps the phone awake only while it answers a request." +
+            (paused?.let { " Paused now ($it)." } ?: ""),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Choice(
+        "Pause after the screen is off for",
+        listOf(0 to "Never", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 120 to "2 hours"),
+        screenMin,
+    ) { screenMin = it; prefs.pauseAfterScreenOffMin = it }
+    Choice(
+        "Pause when battery is at or below",
+        listOf(0 to "Never", 10 to "10%", 15 to "15%", 20 to "20%", 30 to "30%"),
+        batteryPct,
+    ) { batteryPct = it; prefs.pauseBelowBatteryPct = it }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Keep phone awake while on")
+            Text("Uses more battery. Only if requests stop reaching the phone while it sleeps.", style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = awake, onCheckedChange = { awake = it; prefs.keepAwakeAlways = it })
+    }
+    Text("Tip: add the Agent Bridge tile in Quick Settings to turn it on or off with one tap.", style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun Choice(label: String, options: List<Pair<Int, String>>, value: Int, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Column {
+            OutlinedButton(onClick = { open = true }) { Text(options.firstOrNull { it.first == value }?.second ?: "$value") }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                for ((v, name) in options) {
+                    DropdownMenuItem(text = { Text(name) }, onClick = { open = false; onPick(v) })
+                }
+            }
         }
     }
 }
