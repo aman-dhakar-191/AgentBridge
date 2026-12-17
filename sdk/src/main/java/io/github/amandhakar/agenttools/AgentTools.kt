@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.14.0"
+    const val SDK_VERSION = "0.14.2"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
@@ -69,10 +69,10 @@ object AgentTools {
     /**
      * Inside [AgentTool.run]: how many bytes of pictures and files this call's result may carry.
      * [ToolResult.MAX_LARGE_RESULT_BYTES] when the agent app takes responses in pieces (SDK 0.14.0 and later),
-     * otherwise [ToolResult.MAX_IMAGE_BYTES]. Pass it to [ToolResult.withFiles] as maxBytes.
+     * otherwise [ToolResult.MAX_SINGLE_CALL_BYTES]. [ToolResult.withFiles] uses it unless given maxBytes.
      */
     fun resultLimitBytes(): Int =
-        if (largeResults.get() == true) ToolResult.MAX_LARGE_RESULT_BYTES else ToolResult.MAX_IMAGE_BYTES
+        if (largeResults.get() == true) ToolResult.MAX_LARGE_RESULT_BYTES else ToolResult.MAX_SINGLE_CALL_BYTES
 
     private val NAME = Regex("^[a-zA-Z0-9_-]{1,48}$")
     internal fun checkName(name: String) =
@@ -141,6 +141,13 @@ class ToolResult private constructor(
         const val MAX_IMAGE_BYTES = 300_000
 
         /**
+         * What really fits in one binder reply, for agent apps that can't take pieces. The reply is a oneway call,
+         * which gets only about half of the 1 MB binder buffer, and base64 text in UTF-16 takes 2.7 bytes per byte.
+         * A bigger reply fails on the binder; the service then sends an error instead.
+         */
+        const val MAX_SINGLE_CALL_BYTES = 170_000
+
+        /**
          * Pictures and files of one result together when the agent app takes responses in pieces. The tool app holds
          * the whole response in memory (about 3 times this as base64 text), and so does the agent app.
          */
@@ -164,15 +171,15 @@ class ToolResult private constructor(
 
         /**
          * JSON plus files (and optionally pictures), sharing one limit, pictures first: [maxBytes], by default
-         * [MAX_IMAGE_BYTES]. Pass [AgentTools.resultLimitBytes] to allow up to [MAX_LARGE_RESULT_BYTES] for agent apps
-         * that take responses in pieces. Files past the limit are left out, and the JSON says how many were
+         * [AgentTools.resultLimitBytes] (up to [MAX_LARGE_RESULT_BYTES] for agent apps that take responses in pieces,
+         * [MAX_SINGLE_CALL_BYTES] for others). Files past the limit are left out, and the JSON says how many were
          * ("filesLeftOut").
          */
         fun withFiles(
             data: JSONObject,
             files: List<File>,
             images: List<Image> = emptyList(),
-            maxBytes: Int = MAX_IMAGE_BYTES,
+            maxBytes: Int = AgentTools.resultLimitBytes(),
         ): ToolResult {
             val limit = maxBytes.coerceIn(0, MAX_LARGE_RESULT_BYTES)
             var total = 0L
