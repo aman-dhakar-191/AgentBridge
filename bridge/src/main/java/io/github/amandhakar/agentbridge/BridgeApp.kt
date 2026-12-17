@@ -14,9 +14,17 @@ class BridgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         registry = Registry(this)
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
             NotificationChannel(BridgeService.CHANNEL, "Connector", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Shown while the connector is on"
+                description = "Shown, small and silent, while the connector is on and no agent is acting"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(BridgeService.ACTIONS_CHANNEL, "Agent actions", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Pops up while an AI agent uses an app on this phone"
+                setSound(null, null)
+                enableVibration(false)
             },
         )
         AskClaude.createChannel(this)
