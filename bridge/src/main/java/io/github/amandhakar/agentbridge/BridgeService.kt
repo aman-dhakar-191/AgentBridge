@@ -12,8 +12,12 @@ import kotlinx.coroutines.launch
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.app.KeyguardManager
+import android.os.BatteryManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
@@ -42,14 +46,19 @@ class BridgeService : Service() {
         private const val ACTION_STOP = "stop"
         private const val KEEP_ALIVE_MS = 20_000L
 
+        /** Longest a single agent request may keep the phone awake. */
+        private const val CALL_WAKE_MAX_MS = 10 * 60_000L
+
         fun start(ctx: Context) {
             Prefs(ctx).wantOn = true
             ctx.startForegroundService(Intent(ctx, BridgeService::class.java))
+            BridgeTile.refresh(ctx)
         }
 
         fun stop(ctx: Context) {
             Prefs(ctx).wantOn = false
             ctx.stopService(Intent(ctx, BridgeService::class.java))
+            BridgeTile.refresh(ctx)
         }
 
         /** The full connector URL to paste into Claude, or null until the tunnel has an address. */
@@ -58,7 +67,18 @@ class BridgeService : Service() {
 
     private var server: HttpServer? = null
     private var tunnel: Tunnel? = null
+    /** Held the whole time only when the user turned on "Keep phone awake"; otherwise never. */
     private var wakeLock: PowerManager.WakeLock? = null
+    /** Held only while an agent request is being answered (reference counted, one per request). */
+    private val callWake: PowerManager.WakeLock by lazy {
+        getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AgentBridge:call")
+            .apply { setReferenceCounted(true) }
+    }
+    private var screenOffSince: Long? = null
+    private var batteryLow = false
+    private var screenTimer: Job? = null
+    private var powerReceiver: BroadcastReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,6 +96,7 @@ class BridgeService : Service() {
         }
         startAll()
         watchActivity()
+        watchPower()
         return START_STICKY
     }
 
@@ -103,14 +124,145 @@ class BridgeService : Service() {
             }
         }
         if (tunnel == null) {
-            val prefs = Prefs(this)
-            tunnel = Tunnel(this, PORT).also { it.start(prefs.tunnelToken, prefs.tunnelHost) }
+            tunnel = Tunnel(this, PORT)
+            if (BridgeState.paused.value == null) startTunnel()
         }
-        if (wakeLock == null) {
-            wakeLock = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AgentBridge:connector")
-                .apply { setReferenceCounted(false); acquire() }
+        applyKeepAwake()
+    }
+
+    private fun startTunnel() {
+        val prefs = Prefs(this)
+        tunnel?.start(prefs.tunnelToken, prefs.tunnelHost)
+    }
+
+    /**
+     * The phone stays awake only while an agent request is being answered, unless the user asked for the old
+     * always-awake mode. An incoming request wakes the phone by itself, since it arrives on the tunnel's open
+     * connection; the lock then keeps it awake until the answer has gone out.
+     */
+    private fun applyKeepAwake() {
+        if (Prefs(this).keepAwakeAlways) {
+            if (wakeLock == null) {
+                wakeLock = getSystemService(PowerManager::class.java)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AgentBridge:connector")
+                    .apply { setReferenceCounted(false); acquire() }
+            }
+        } else {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = null
         }
+    }
+
+    private inline fun <T> awakeWhile(block: () -> T): T {
+        callWake.acquire(CALL_WAKE_MAX_MS)
+        try {
+            return block()
+        } finally {
+            try { if (callWake.isHeld) callWake.release() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Pauses the tunnel after the screen has been off for the user's chosen time, or while the battery is at or
+     * below their level and not charging. Resumes on unlock (screen) or once charging or above the level + 5
+     * (battery). The local server stays up; it costs nothing while no request comes in.
+     */
+    private fun watchPower() {
+        if (powerReceiver != null) return
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                when (i.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenOffSince = System.currentTimeMillis()
+                        armScreenTimer()
+                    }
+                    Intent.ACTION_USER_PRESENT -> screenOn()
+                    Intent.ACTION_SCREEN_ON ->
+                        if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) screenOn()
+                    Intent.ACTION_BATTERY_CHANGED -> {
+                        val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                        val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+                        val pct = if (level < 0) 100 else level * 100 / scale
+                        val charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                        val limit = Prefs(c).pauseBelowBatteryPct
+                        batteryLow = when {
+                            limit <= 0 || charging -> false
+                            batteryLow -> pct <= limit + 5
+                            else -> pct <= limit
+                        }
+                        evaluatePause()
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, filter, RECEIVER_NOT_EXPORTED) else registerReceiver(r, filter)
+        powerReceiver = r
+        if (!getSystemService(PowerManager::class.java).isInteractive) {
+            screenOffSince = System.currentTimeMillis()
+            armScreenTimer()
+        }
+        scope.launch {
+            BridgeState.settingsChanged.collect {
+                applyKeepAwake()
+                // A new battery level limit is applied on the next battery update; the sticky one comes now.
+                registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let { r.onReceive(this@BridgeService, it) }
+                armScreenTimer()
+            }
+        }
+    }
+
+    private fun screenOn() {
+        screenOffSince = null
+        screenTimer?.cancel()
+        evaluatePause()
+    }
+
+    private fun armScreenTimer() {
+        screenTimer?.cancel()
+        val since = screenOffSince ?: return evaluatePause()
+        val min = Prefs(this).pauseAfterScreenOffMin
+        if (min <= 0) return evaluatePause()
+        val left = since + min * 60_000L - System.currentTimeMillis()
+        // Without a wake lock this fires late if the phone sleeps through it, which is fine: pausing late only
+        // costs what the phone was already spending.
+        screenTimer = scope.launch {
+            if (left > 0) delay(left)
+            evaluatePause()
+        }
+    }
+
+    private fun evaluatePause() {
+        val prefs = Prefs(this)
+        val min = prefs.pauseAfterScreenOffMin
+        val since = screenOffSince
+        val screenLong = min > 0 && since != null && System.currentTimeMillis() - since >= min * 60_000L
+        val why = when {
+            batteryLow -> "low battery"
+            screenLong -> "screen off"
+            else -> null
+        }
+        if (why == BridgeState.paused.value) return
+        val was = BridgeState.paused.value
+        BridgeState.paused.value = why
+        if (why != null) {
+            if (was == null) {
+                tunnel?.stop()
+                BridgeState.logMcp("Tunnel paused to save battery ($why)")
+            }
+            BridgeState.tunnelStatus.value = "Paused ($why). " +
+                if (why == "screen off") "Resumes when you unlock." else "Resumes when you charge."
+        } else {
+            BridgeState.logMcp("Tunnel resumed")
+            startTunnel()
+        }
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+        BridgeTile.refresh(this)
     }
 
     /** "tools/call bridge__get_events" for the Console, or null for notifications and batches. */
@@ -136,7 +288,7 @@ class BridgeService : Service() {
                 val t0 = System.currentTimeMillis()
                 // Logged before the work too, so a call that never finishes still shows in the Console.
                 if (what != null && what.startsWith("tools/call")) BridgeState.logMcp("$what started")
-                val out = runBlocking { handler.handle(body, ctx) }
+                val out = awakeWhile { runBlocking { handler.handle(body, ctx) } }
                 val ms = System.currentTimeMillis() - t0
                 if (what != null && (ms > 5_000 || what.startsWith("tools/call"))) BridgeState.logMcp("$what answered in ${ms} ms")
                 val headers = ctx.started?.let { mapOf("Mcp-Session-Id" to it.id) } ?: emptyMap()
@@ -236,7 +388,13 @@ class BridgeService : Service() {
     /** The bridge's own notification: a silent, collapsed one-liner in the quiet channel, never promoted. */
     private fun notification(): Notification {
         val n = LiveActivity.count.value
-        val text = if (n == 0) "Waiting for your AI agent." else "$n agent ${if (n == 1) "action" else "actions"} so far."
+        val paused = BridgeState.paused.value
+        val text = when {
+            paused == "screen off" -> "Paused while the screen is off. Unlock to resume."
+            paused != null -> "Paused on low battery. Charge to resume."
+            n == 0 -> "Waiting for your AI agent."
+            else -> "$n agent ${if (n == 1) "action" else "actions"} so far."
+        }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Agent Bridge is on")
@@ -323,6 +481,9 @@ class BridgeService : Service() {
         if (ms < 1000) "under a second" else String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
 
     override fun onDestroy() {
+        powerReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        powerReceiver = null
+        BridgeState.paused.value = null
         scope.cancel()
         getSystemService(NotificationManager::class.java).cancel(LIVE_ID)
         watching = null
@@ -334,6 +495,7 @@ class BridgeService : Service() {
         BridgeState.serverOn.value = false
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
+        BridgeTile.refresh(this)
         super.onDestroy()
     }
 }
