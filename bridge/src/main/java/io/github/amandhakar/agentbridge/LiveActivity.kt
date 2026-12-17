@@ -1,0 +1,63 @@
+package io.github.amandhakar.agentbridge
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONObject
+
+/**
+ * What agents are doing on the phone right now, for the bridge's ongoing notification. It holds only the app's
+ * name, the tool's title and how the call ended: never the arguments or the result, which can be private (a text
+ * message, a photo in a private album).
+ */
+object LiveActivity {
+    enum class Outcome { RUNNING, DONE, FAILED }
+
+    data class Action(val app: String, val tool: String, val outcome: Outcome, val ms: Long, val at: Long)
+
+    /** The latest action, or null when the notification should show the bridge as idle. */
+    val latest = MutableStateFlow<Action?>(null)
+
+    /** Calls running now, so the notification stays on "running" while any of them is. */
+    val running = MutableStateFlow(0)
+
+    /** Agent actions since the bridge started. */
+    val count = MutableStateFlow(0)
+
+    fun started(registry: Registry, publicName: String) {
+        val (app, tool) = describe(registry, publicName)
+        running.update { it + 1 }
+        latest.value = Action(app, tool, Outcome.RUNNING, 0, System.currentTimeMillis())
+    }
+
+    fun finished(registry: Registry, publicName: String, result: JSONObject, ms: Long) {
+        val (app, tool) = describe(registry, publicName)
+        running.update { (it - 1).coerceAtLeast(0) }
+        count.update { it + 1 }
+        val failed = result.optBoolean("isError", false)
+        latest.value = Action(app, tool, if (failed) Outcome.FAILED else Outcome.DONE, ms, System.currentTimeMillis())
+    }
+
+    /** Back to the idle line, unless another call started meanwhile. */
+    fun settle(at: Long) {
+        latest.update { if (it != null && it.at == at && running.value == 0) null else it }
+    }
+
+    fun reset() {
+        latest.value = null
+        running.value = 0
+        count.value = 0
+    }
+
+    /** The app's name and a readable title for the tool: its own title, else its name in words. */
+    private fun describe(registry: Registry, publicName: String): Pair<String, String> {
+        if (publicName.startsWith("bridge__")) {
+            return "Agent Bridge" to if (publicName == BridgeTools.GET_EVENTS) "Read events" else "Mark events seen"
+        }
+        val tool = registry.allTools().firstOrNull { it.publicName == publicName }
+        val app = tool?.provider?.label ?: publicName.substringBefore("__").replaceFirstChar { it.uppercase() }
+        val name = tool?.name ?: publicName.substringAfter("__")
+        val title = tool?.json?.optString("title")?.takeIf { it.isNotBlank() }
+            ?: name.replace('_', ' ').replaceFirstChar { it.uppercase() }
+        return app to title
+    }
+}
