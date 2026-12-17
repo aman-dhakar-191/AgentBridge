@@ -8,7 +8,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import android.app.Notification
 import android.app.PendingIntent
@@ -17,7 +16,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
+import androidx.annotation.RequiresApi
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.runBlocking
@@ -34,10 +35,8 @@ class BridgeService : Service() {
         const val SHRINK_AFTER_MS = 3_000L
         const val PORT = 8765
         private const val NOTIFICATION_ID = 1
-        /** A short notice posted fresh for each agent action, so it pops up every time. */
-        private const val POP_ID = 2
-        /** How long that notice stays before it goes away by itself. */
-        private const val POP_MS = 4_000L
+        /** The one live notification for agent actions, shown while an agent is acting and updated in place. */
+        private const val LIVE_ID = 2
         private const val ACTION_STOP = "stop"
         private const val KEEP_ALIVE_MS = 20_000L
 
@@ -178,32 +177,22 @@ class BridgeService : Service() {
     private var watching: Job? = null
 
     /**
-     * Redraws the ongoing notification as agent actions start and end. It expands while an action runs, then shrinks
-     * back to the quiet one 3 seconds after the latest action ends. Android won't let it go away entirely, since the
-     * bridge needs a notification to keep running.
-     *
-     * Android and HyperOS pop up an update to a notification that's already showing only the first time, if at all, so
-     * each action that starts also posts a fresh short notice (cancelled first, so it counts as new), which goes away
-     * by itself after a few seconds.
+     * Shows agent actions in one live notification, updated in place: each action that starts replaces what it shows
+     * and asks Android to alert again, then the result shows in the same notification. 3 seconds after the latest
+     * action ends, the live notification goes away, which leaves only the bridge's own quiet one-liner (Android needs
+     * that one while the bridge runs, so it is never the live one).
      */
     private fun watchActivity() {
         if (watching != null) return
         val nm = getSystemService(NotificationManager::class.java)
         watching = scope.launch {
             launch {
-                combine(LiveActivity.latest, LiveActivity.count) { a, _ -> a }.collect { action ->
-                    nm.notify(NOTIFICATION_ID, notification(action))
-                }
+                LiveActivity.count.collect { nm.notify(NOTIFICATION_ID, notification()) }
             }
             launch {
                 LiveActivity.latest.collect { action ->
-                    when {
-                        action == null -> nm.cancel(POP_ID)
-                        action.outcome == LiveActivity.Outcome.RUNNING -> {
-                            nm.cancel(POP_ID)
-                            nm.notify(POP_ID, popNotice(action))
-                        }
-                    }
+                    if (action == null) nm.cancel(LIVE_ID)
+                    else nm.notify(LIVE_ID, live(action, alert = action.outcome == LiveActivity.Outcome.RUNNING))
                 }
             }
             LiveActivity.latest.collectLatest { action ->
@@ -215,50 +204,39 @@ class BridgeService : Service() {
         }
     }
 
-    /** The fresh notice for one action: app and action only, never arguments or results. */
-    private fun popNotice(action: LiveActivity.Action): Notification {
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Builder(this, ACTIONS_CHANNEL)
+    private fun openIntent(): PendingIntent = PendingIntent.getActivity(
+        this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun stopIntent(): PendingIntent = PendingIntent.getService(
+        this, 1, Intent(this, BridgeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** The bridge's own notification: a silent, collapsed one-liner in the quiet channel, never promoted. */
+    private fun notification(): Notification {
+        val n = LiveActivity.count.value
+        val text = if (n == 0) "Waiting for your AI agent." else "$n agent ${if (n == 1) "action" else "actions"} so far."
+        return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${action.app}: ${action.tool}")
-            .setContentText("Your AI agent is using ${action.app}.")
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .setTimeoutAfter(POP_MS)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setWhen(action.at)
-            .setShowWhen(true)
+            .setContentTitle("Agent Bridge is on")
+            .setContentText(text)
+            .setContentIntent(openIntent())
+            .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .addAction(0, "Turn off", stopIntent())
             .build()
     }
 
-    private fun notification(action: LiveActivity.Action? = null): Notification {
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
-        )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, BridgeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
-        )
-        val n = LiveActivity.count.value
-        if (action == null) {
-            // Shrunk: a silent, collapsed one-liner in the quiet channel, not promoted to a Live Update.
-            val text = if (n == 0) "Waiting for your AI agent." else "$n agent ${if (n == 1) "action" else "actions"} so far."
-            return NotificationCompat.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Agent Bridge is on")
-                .setContentText(text)
-                .setContentIntent(open)
-                .setOngoing(true)
-                .setSilent(true)
-                .setShowWhen(false)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setCategory(NotificationCompat.CATEGORY_SERVICE)
-                .addAction(0, "Turn off", stop)
-                .build()
-        }
+    /**
+     * The live notification for one action: app and action only, never arguments or results. On Android 16 it is a
+     * promoted Live Update with a progress bar, like a delivery app's: running shows a moving bar, done a full one.
+     */
+    private fun live(action: LiveActivity.Action, alert: Boolean): Notification {
         val title = "${action.app}: ${action.tool}"
+        val running = action.outcome == LiveActivity.Outcome.RUNNING
         val text: String
         val chip: String
         when (action.outcome) {
@@ -275,23 +253,45 @@ class BridgeService : Service() {
                 chip = "Failed"
             }
         }
-        return NotificationCompat.Builder(this, CHANNEL)
+        if (Build.VERSION.SDK_INT >= 36) return live36(action, title, text, chip, running, alert)
+        val b = NotificationCompat.Builder(this, ACTIONS_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(open)
+            .setContentIntent(openIntent())
             .setOngoing(true)
-            // The fresh notice pops up; this one only changes in place.
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(!alert)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setShowWhen(true)
             .setWhen(action.at)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            // Android 16 Live Updates: shown at the top of the shade, on the lock screen and as a status bar chip.
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setRequestPromotedOngoing(true)
             .setShortCriticalText(chip)
-            .addAction(0, "Turn off", stop)
+        if (running) b.setProgress(100, 0, true) else b.setProgress(100, 100, false)
+        return b.build()
+    }
+
+    @RequiresApi(36)
+    private fun live36(
+        action: LiveActivity.Action, title: String, text: String, chip: String, running: Boolean, alert: Boolean,
+    ): Notification {
+        val style = Notification.ProgressStyle()
+            .setStyledByProgress(true)
+            .addProgressSegment(Notification.ProgressStyle.Segment(100))
+        if (running) style.setProgressIndeterminate(true) else style.setProgress(100)
+        return Notification.Builder(this, ACTIONS_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(style)
+            .setContentIntent(openIntent())
+            .setOngoing(true)
+            .setOnlyAlertOnce(!alert)
+            .setShowWhen(true)
+            .setWhen(action.at)
+            .setCategory(Notification.CATEGORY_PROGRESS)
+            .setShortCriticalText(chip)
+            .addExtras(Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
             .build()
     }
 
@@ -300,7 +300,7 @@ class BridgeService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
-        getSystemService(NotificationManager::class.java).cancel(POP_ID)
+        getSystemService(NotificationManager::class.java).cancel(LIVE_ID)
         watching = null
         LiveActivity.reset()
         tunnel?.stop()
