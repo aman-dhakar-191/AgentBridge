@@ -1,5 +1,15 @@
 package io.github.amandhakar.agentbridge
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.graphics.drawable.toBitmap
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -154,22 +164,73 @@ private fun AppsTab(registry: Registry) {
     if (status.isEmpty() && !loading) {
         Text("No app on this phone offers tools yet. Apps add them with the Agent Tools SDK.")
     }
-    for (s in status) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(s.provider.label, style = MaterialTheme.typography.titleMedium)
-                s.provider.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                if (s.events) {
-                    Text("Events for agents: on", style = MaterialTheme.typography.bodySmall)
-                    AskClaudeSwitch(s.provider.packageName)
+    for (s in status) AppCard(s)
+}
+
+/** One app: a short row (icon, name, description, tool count) that opens on tap to show its settings and tools. */
+@Composable
+private fun AppCard(s: ProviderStatus) {
+    val ctx = LocalContext.current
+    var open by rememberSaveable(s.provider.packageName) { mutableStateOf(false) }
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    val icon = remember(s.provider.packageName) {
+        runCatching {
+            val size = (40 * ctx.resources.displayMetrics.density).toInt()
+            ctx.packageManager.getApplicationIcon(s.provider.packageName).toBitmap(size, size).asImageBitmap()
+        }.getOrNull()
+    }
+    Card(Modifier.fillMaxWidth().animateContentSize()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { open = !open },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (icon != null) {
+                    Image(icon, contentDescription = null, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.width(12.dp))
                 }
-                if (s.error != null) {
-                    Text(s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.weight(1f)) {
+                    Text(s.provider.label, style = MaterialTheme.typography.titleMedium)
+                    val count = s.tools.size
+                    val bits = buildList {
+                        add(if (count == 1) "1 tool" else "$count tools")
+                        if (s.events) add("events on")
+                        if (s.error != null) add("needs attention")
+                    }
+                    Text(bits.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                        color = if (s.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                for (t in s.tools) {
-                    HorizontalDivider()
-                    Text(t.publicName, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium)
-                    Text(t.description, style = MaterialTheme.typography.bodySmall)
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (open) "Hide tools" else "Show tools",
+                    modifier = Modifier.rotate(turn),
+                )
+            }
+            if (!open) {
+                s.provider.description?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = open,
+                enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    s.provider.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    if (s.events) AskClaudeSwitch(s.provider.packageName)
+                    if (s.error != null) {
+                        Text(s.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    for (t in s.tools) {
+                        HorizontalDivider()
+                        val title = t.json.optString("title").takeIf { it.isNotBlank() }
+                            ?: t.name.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(t.description, style = MaterialTheme.typography.bodySmall)
+                        Text(t.publicName, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
