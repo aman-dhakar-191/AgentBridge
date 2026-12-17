@@ -530,7 +530,7 @@ private fun PopupSettings(serverOn: Boolean) {
     }
     val testContext = androidx.compose.ui.platform.LocalContext.current
     Button(onClick = {
-        LiveActivity.test()
+        LiveActivity.test((testContext.applicationContext as BridgeApp).registry)
         android.widget.Toast.makeText(testContext, "Starting in 8 s. Switch to another app now to watch 3 test actions.", android.widget.Toast.LENGTH_LONG).show()
     }, enabled = serverOn) {
         Text(if (serverOn) "Test pop-up" else "Turn the connector on to test")
