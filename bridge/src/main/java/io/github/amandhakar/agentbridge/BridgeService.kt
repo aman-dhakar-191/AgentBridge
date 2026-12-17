@@ -26,9 +26,12 @@ import java.security.MessageDigest
 /** Keeps the local MCP server and the tunnel running while the connector is on. */
 class BridgeService : Service() {
     companion object {
+        /** The quiet, collapsed notification while no agent is acting. */
         const val CHANNEL = "connector"
-        /** How long a finished action stays in the notification before it shows the bridge as idle again. */
-        const val SHOW_RESULT_MS = 8_000L
+        /** The expanded notification while an agent action runs and just after, set to pop up on screen. */
+        const val ACTIONS_CHANNEL = "agent_actions"
+        /** How long the notification stays expanded after the latest action before it shrinks again. */
+        const val SHRINK_AFTER_MS = 3_000L
         const val PORT = 8765
         private const val NOTIFICATION_ID = 1
         private const val ACTION_STOP = "stop"
@@ -170,26 +173,34 @@ class BridgeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watching: Job? = null
 
-    /** Redraws the ongoing notification as agent actions start and end, then back to idle after a few seconds. */
+    /**
+     * Redraws the ongoing notification as agent actions start and end. It pops up and expands while an action runs,
+     * then shrinks back to the quiet one 3 seconds after the latest action ends. It pops up only when it was shrunk, so
+     * an agent's back-to-back calls update it in place instead of popping up each time. Android won't let it go away entirely, since
+     * the bridge needs a notification to keep running.
+     */
     private fun watchActivity() {
         if (watching != null) return
         val nm = getSystemService(NotificationManager::class.java)
         watching = scope.launch {
             launch {
+                var shrunk = true
                 combine(LiveActivity.latest, LiveActivity.count) { a, _ -> a }.collect { action ->
-                    nm.notify(NOTIFICATION_ID, notification(action))
+                    val popUp = shrunk && action?.outcome == LiveActivity.Outcome.RUNNING
+                    nm.notify(NOTIFICATION_ID, notification(action, popUp))
+                    shrunk = action == null
                 }
             }
             LiveActivity.latest.collectLatest { action ->
                 if (action != null && action.outcome != LiveActivity.Outcome.RUNNING) {
-                    delay(SHOW_RESULT_MS)
+                    delay(SHRINK_AFTER_MS)
                     LiveActivity.settle(action.at)
                 }
             }
         }
     }
 
-    private fun notification(action: LiveActivity.Action? = null): Notification {
+    private fun notification(action: LiveActivity.Action? = null, popUp: Boolean = false): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
@@ -197,42 +208,51 @@ class BridgeService : Service() {
             this, 1, Intent(this, BridgeService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
         )
         val n = LiveActivity.count.value
-        val title: String
+        if (action == null) {
+            // Shrunk: a silent, collapsed one-liner in the quiet channel, not promoted to a Live Update.
+            val text = if (n == 0) "Waiting for your AI agent." else "$n agent ${if (n == 1) "action" else "actions"} so far."
+            return NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Agent Bridge is on")
+                .setContentText(text)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setSilent(true)
+                .setShowWhen(false)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .addAction(0, "Turn off", stop)
+                .build()
+        }
+        val title = "${action.app}: ${action.tool}"
         val text: String
         val chip: String
-        when (action?.outcome) {
+        when (action.outcome) {
             LiveActivity.Outcome.RUNNING -> {
-                title = "${action.app}: ${action.tool}"
                 text = "Your AI agent is using ${action.app}."
                 chip = action.app
             }
             LiveActivity.Outcome.DONE -> {
-                title = "${action.app}: ${action.tool}"
                 text = "Done in ${seconds(action.ms)}."
                 chip = "Done"
             }
             LiveActivity.Outcome.FAILED -> {
-                title = "${action.app}: ${action.tool}"
                 text = "Didn't work. The agent got the reason."
                 chip = "Failed"
             }
-            null -> {
-                title = "Agent Bridge is on"
-                text = if (n == 0) "Your AI agent can reach apps on this phone that you allowed."
-                else "Your AI agent can reach apps you allowed. $n ${if (n == 1) "action" else "actions"} so far."
-                chip = "On"
-            }
         }
-        return NotificationCompat.Builder(this, CHANNEL)
+        return NotificationCompat.Builder(this, ACTIONS_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(action != null)
-            .setWhen(action?.at ?: System.currentTimeMillis())
+            // Pop up on screen only when it expands from the shrunk state; later updates change it in place.
+            .setOnlyAlertOnce(!popUp)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setShowWhen(true)
+            .setWhen(action.at)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             // Android 16 Live Updates: shown at the top of the shade, on the lock screen and as a status bar chip.
             .setRequestPromotedOngoing(true)
