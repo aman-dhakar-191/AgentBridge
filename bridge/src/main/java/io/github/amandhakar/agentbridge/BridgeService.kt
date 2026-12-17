@@ -25,6 +25,7 @@ import android.os.IBinder
 import androidx.annotation.RequiresApi
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.runBlocking
 import java.security.MessageDigest
 
@@ -38,6 +39,8 @@ class BridgeService : Service() {
         /** The channel before 0.12.3; deleted so a phone-side setting on it can't hold back the pop-up. */
         const val OLD_ACTIONS_CHANNEL = "agent_actions"
         const val LIVE_GROUP = "agent_action"
+        private const val DONE_COLOR = 0xFF2E7D32.toInt()
+        private const val FAILED_COLOR = 0xFFC62828.toInt()
         const val CONNECTOR_GROUP = "connector"
         /** How long the notification stays expanded after the latest action before it shrinks again. */
         const val SHRINK_AFTER_MS = 3_000L
@@ -416,33 +419,40 @@ class BridgeService : Service() {
     }
 
     /**
-     * The live notification for one action: app and action only, never arguments or results. On Android 16 it is a
-     * promoted Live Update with a progress bar, like a delivery app's: running shows a moving bar, done a full one.
+     * The live notification for one action: app and action only, never arguments or results. It shows the tool app's
+     * own icon and name, a plain line ("Searching contacts"), a moving bar while it runs, then a full green bar with a
+     * tick (or a red one with a cross) for a moment before it goes. On Android 16 it is a promoted Live Update.
      */
     private fun live(action: LiveActivity.Action, alert: Boolean): Notification {
-        val title = "${action.app}: ${action.tool}"
         val running = action.outcome == LiveActivity.Outcome.RUNNING
+        val title: String
         val text: String
         val chip: String
         when (action.outcome) {
             LiveActivity.Outcome.RUNNING -> {
-                text = "Your AI agent is using ${action.app}."
+                title = LiveActivity.doing(action.tool) + "…"
+                text = "Your AI agent is using ${action.app}"
                 chip = action.app
             }
             LiveActivity.Outcome.DONE -> {
-                text = "Done in ${seconds(action.ms)}."
-                chip = "Done"
+                title = action.tool
+                text = "Done in ${seconds(action.ms)}"
+                chip = "✓ Done"
             }
             LiveActivity.Outcome.FAILED -> {
-                text = "Didn't work. The agent got the reason."
+                title = action.tool
+                text = "Didn't work. Your agent was told why."
                 chip = "Failed"
             }
         }
-        if (Build.VERSION.SDK_INT >= 36) return live36(action, title, text, chip, running, alert)
+        val icon = appIcon(action.pkg)
+        if (Build.VERSION.SDK_INT >= 36) return live36(action, title, text, chip, icon, alert)
         val b = NotificationCompat.Builder(this, ACTIONS_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
+            .setLargeIcon(icon)
             .setContentTitle(title)
             .setContentText(text)
+            .setSubText(action.app)
             .setContentIntent(openIntent())
             .setOngoing(true)
             .setOnlyAlertOnce(!alert)
@@ -459,16 +469,29 @@ class BridgeService : Service() {
 
     @RequiresApi(36)
     private fun live36(
-        action: LiveActivity.Action, title: String, text: String, chip: String, running: Boolean, alert: Boolean,
+        action: LiveActivity.Action, title: String, text: String, chip: String, icon: android.graphics.Bitmap?, alert: Boolean,
     ): Notification {
+        val color = when (action.outcome) {
+            LiveActivity.Outcome.RUNNING -> 0
+            LiveActivity.Outcome.DONE -> DONE_COLOR
+            LiveActivity.Outcome.FAILED -> FAILED_COLOR
+        }
+        val segment = Notification.ProgressStyle.Segment(100).apply { if (color != 0) setColor(color) }
         val style = Notification.ProgressStyle()
             .setStyledByProgress(true)
-            .addProgressSegment(Notification.ProgressStyle.Segment(100))
-        if (running) style.setProgressIndeterminate(true) else style.setProgress(100)
-        return Notification.Builder(this, ACTIONS_CHANNEL)
+            .addProgressSegment(segment)
+        when (action.outcome) {
+            LiveActivity.Outcome.RUNNING -> style.setProgressIndeterminate(true)
+            LiveActivity.Outcome.DONE -> style.setProgress(100)
+                .setProgressEndIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_live_done))
+            LiveActivity.Outcome.FAILED -> style.setProgress(100)
+                .setProgressEndIcon(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_live_failed))
+        }
+        val b = Notification.Builder(this, ACTIONS_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
+            .setSubText(action.app)
             .setStyle(style)
             .setContentIntent(openIntent())
             .setOngoing(true)
@@ -483,8 +506,25 @@ class BridgeService : Service() {
                 putBoolean("android.requestPromotedOngoing", true)
                 putCharSequence("android.shortCriticalText", chip)
             })
-            .build()
+        if (icon != null) b.setLargeIcon(android.graphics.drawable.Icon.createWithBitmap(icon))
+        return b.build()
     }
+
+    /** The tool app's launcher icon, kept after the first use so each action costs no more than a lookup. */
+    private fun appIcon(pkg: String?): android.graphics.Bitmap? {
+        if (pkg == null) return null
+        iconCache[pkg]?.let { return it }
+        val bitmap = try {
+            val size = (48 * resources.displayMetrics.density).toInt()
+            packageManager.getApplicationIcon(pkg).toBitmap(size, size)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        iconCache[pkg] = bitmap
+        return bitmap
+    }
+
+    private val iconCache = java.util.concurrent.ConcurrentHashMap<String, android.graphics.Bitmap>()
 
     /** Writes to the Console what Android was told, so a missing pop-up can be traced to a setting. */
     private fun logPopup(nm: NotificationManager) {

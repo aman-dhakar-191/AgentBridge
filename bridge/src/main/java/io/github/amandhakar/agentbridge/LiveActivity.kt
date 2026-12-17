@@ -13,7 +13,11 @@ object LiveActivity {
     enum class Outcome { RUNNING, DONE, FAILED }
 
     /** [serial] counts started actions, so the notification can tell a new action from the result of one it showed. */
-    data class Action(val app: String, val tool: String, val outcome: Outcome, val ms: Long, val at: Long, val serial: Int = 0)
+    data class Action(
+        val app: String, val tool: String, val outcome: Outcome, val ms: Long, val at: Long, val serial: Int = 0,
+        /** The tool app's package, for its icon; null for the bridge itself. */
+        val pkg: String? = null,
+    )
 
     private val starts = java.util.concurrent.atomic.AtomicInteger()
 
@@ -27,17 +31,17 @@ object LiveActivity {
     val count = MutableStateFlow(0)
 
     fun started(registry: Registry, publicName: String) {
-        val (app, tool) = describe(registry, publicName)
+        val (app, tool, pkg) = describe(registry, publicName)
         running.update { it + 1 }
-        latest.value = Action(app, tool, Outcome.RUNNING, 0, System.currentTimeMillis(), starts.incrementAndGet())
+        latest.value = Action(app, tool, Outcome.RUNNING, 0, System.currentTimeMillis(), starts.incrementAndGet(), pkg)
     }
 
     fun finished(registry: Registry, publicName: String, result: JSONObject, ms: Long) {
-        val (app, tool) = describe(registry, publicName)
+        val (app, tool, pkg) = describe(registry, publicName)
         running.update { (it - 1).coerceAtLeast(0) }
         count.update { it + 1 }
         val failed = result.optBoolean("isError", false)
-        latest.value = Action(app, tool, if (failed) Outcome.FAILED else Outcome.DONE, ms, System.currentTimeMillis(), starts.get())
+        latest.value = Action(app, tool, if (failed) Outcome.FAILED else Outcome.DONE, ms, System.currentTimeMillis(), starts.get(), pkg)
     }
 
     /** Back to the idle line, unless another call started meanwhile. */
@@ -46,21 +50,30 @@ object LiveActivity {
     }
 
     /** A sample action for the "Test pop-up" button: shows running, then done 1.5 s later. Not counted. */
-    /** Waits [TEST_WAIT_MS] so you can leave the app, then runs a few sample actions [TEST_GAP_MS] apart. */
-    fun test() {
+    /**
+     * Waits [TEST_WAIT_MS] so you can leave the app, then runs a few sample actions [TEST_GAP_MS] apart, using real
+     * tools from your apps when it knows some (so their names and icons show), else made-up ones. The last one fails,
+     * to show that state too. Nothing is called and nothing is counted.
+     */
+    fun test(registry: Registry? = null) {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
-        val samples = listOf("Test action 1", "Test action 2", "Test action 3")
-        samples.forEachIndexed { i, title ->
-            val startAt = TEST_WAIT_MS + i * TEST_GAP_MS
+        val real = registry?.allTools().orEmpty().filter { !it.publicName.startsWith("bridge__") }
+            .distinctBy { it.provider.packageName }.take(3)
+            .map { t -> describe(registry!!, t.publicName) }
+        val samples = real.ifEmpty {
+            listOf(Triple("Sonique", "Play song", null), Triple("Contacts", "Search contacts", null), Triple("Pinpoint", "Where am I", null))
+        }
+        samples.forEachIndexed { i, (app, title, pkg) ->
             main.postDelayed({
                 val serial = starts.incrementAndGet()
-                latest.value = Action("Agent Bridge", title, Outcome.RUNNING, 0, System.currentTimeMillis(), serial)
+                latest.value = Action(app, title, Outcome.RUNNING, 0, System.currentTimeMillis(), serial, pkg)
                 main.postDelayed({
                     if (latest.value?.serial == serial) {
-                        latest.value = Action("Agent Bridge", title, Outcome.DONE, 1_500, System.currentTimeMillis(), serial)
+                        val end = if (i == samples.lastIndex && samples.size > 1) Outcome.FAILED else Outcome.DONE
+                        latest.value = Action(app, title, end, 1_500, System.currentTimeMillis(), serial, pkg)
                     }
                 }, 1_500)
-            }, startAt)
+            }, TEST_WAIT_MS + i * TEST_GAP_MS)
         }
     }
 
@@ -73,16 +86,36 @@ object LiveActivity {
         count.value = 0
     }
 
-    /** The app's name and a readable title for the tool: its own title, else its name in words. */
-    private fun describe(registry: Registry, publicName: String): Pair<String, String> {
+    /** The app's name, a readable title for the tool (its own title, else its name in words), and the app's package. */
+    private fun describe(registry: Registry, publicName: String): Triple<String, String, String?> {
         if (publicName.startsWith("bridge__")) {
-            return "Agent Bridge" to if (publicName == BridgeTools.GET_EVENTS) "Read events" else "Mark events seen"
+            return Triple("Agent Bridge", if (publicName == BridgeTools.GET_EVENTS) "Read events" else "Mark events seen", null)
         }
         val tool = registry.allTools().firstOrNull { it.publicName == publicName }
         val app = tool?.provider?.label ?: publicName.substringBefore("__").replaceFirstChar { it.uppercase() }
         val name = tool?.name ?: publicName.substringAfter("__")
         val title = tool?.json?.optString("title")?.takeIf { it.isNotBlank() }
             ?: name.replace('_', ' ').replaceFirstChar { it.uppercase() }
-        return app to title
+        return Triple(app, title, tool?.provider?.packageName)
     }
+
+    /** "Search contacts" becomes "Searching contacts", for the line shown while an action runs. */
+    fun doing(title: String): String {
+        val words = title.trim().split(" ", limit = 2)
+        val verb = words[0].lowercase()
+        if (verb.length < 2 || verb.endsWith("ing") || !verb.all { it.isLetter() } || verb in NOT_VERBS) return title
+        val ing = IRREGULAR[verb] ?: when {
+            verb.endsWith("ie") -> verb.dropLast(2) + "ying"
+            verb.endsWith("e") && !verb.endsWith("ee") && !verb.endsWith("ye") -> verb.dropLast(1) + "ing"
+            verb.length == 3 && verb[0] !in VOWELS && verb[1] in VOWELS && verb[2] !in VOWELS && verb[2] !in "wxy" ->
+                verb + verb[2] + "ing"
+            else -> verb + "ing"
+        }
+        val head = ing.replaceFirstChar { it.uppercase() }
+        return if (words.size > 1) "$head ${words[1]}" else head
+    }
+
+    private const val VOWELS = "aeiou"
+    private val IRREGULAR = mapOf("skip" to "skipping", "stop" to "stopping", "plan" to "planning", "drop" to "dropping")
+    private val NOT_VERBS = setOf("where", "what", "who", "when", "how", "now", "my", "on", "recent", "missed")
 }
