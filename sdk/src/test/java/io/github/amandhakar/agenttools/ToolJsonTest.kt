@@ -54,6 +54,28 @@ class ToolJsonTest {
         assertEquals(1, r.structured!!.getInt("imagesLeftOut"))
     }
 
+    @Test
+    fun filesBecomeEmbeddedResources() {
+        val r = ToolResult.withFiles(
+            org.json.JSONObject().put("seconds", 2),
+            listOf(ToolResult.File(byteArrayOf(1, 2, 3), "video/mp4", "test://clip")),
+        ).toJson()
+        val res = r.getJSONArray("content").getJSONObject(1)
+        assertEquals("resource", res.getString("type"))
+        assertEquals("video/mp4", res.getJSONObject("resource").getString("mimeType"))
+        assertEquals("test://clip", res.getJSONObject("resource").getString("uri"))
+        assertEquals("AQID", res.getJSONObject("resource").getString("blob"))
+    }
+
+    @Test
+    fun filesShareTheLimitWithImages() {
+        val big = ByteArray(ToolResult.MAX_IMAGE_BYTES / 2 + 1)
+        val r = ToolResult.withFiles(org.json.JSONObject(), listOf(ToolResult.File(big, "video/mp4", "a://b")), listOf(ToolResult.Image(big)))
+        assertEquals(1, r.images.size)
+        assertEquals(0, r.files.size)
+        assertEquals(1, r.structured!!.getInt("filesLeftOut"))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun badNameRejected() {
         AgentTool("has space", "x") { ToolResult.text("") }

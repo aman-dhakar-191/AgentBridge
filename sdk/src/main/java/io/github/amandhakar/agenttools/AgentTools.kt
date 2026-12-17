@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.11.0"
+    const val SDK_VERSION = "0.13.0"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
@@ -96,16 +96,25 @@ class AgentTool(
 
 /**
  * What a tool returns: text for the model, plus the same data as JSON when there is some, plus optional
- * pictures (MCP image content). Pictures travel over a binder, so keep them small: [MAX_IMAGE_BYTES] in all.
+ * pictures (MCP image content) and files (MCP embedded resources). Pictures and files travel over a binder, so keep
+ * them small: [MAX_IMAGE_BYTES] in all.
  */
 class ToolResult private constructor(
     val text: String,
     val structured: JSONObject?,
     val isError: Boolean,
     val images: List<Image> = emptyList(),
+    val files: List<File> = emptyList(),
 ) {
     /** One picture: the encoded bytes (JPEG, PNG or WebP) and their MIME type. */
     class Image(val bytes: ByteArray, val mimeType: String = "image/jpeg")
+
+    /**
+     * One file, such as a short video clip, sent as an MCP embedded resource ({type: "resource", resource:
+     * {uri, mimeType, blob}}). [uri] names it for the agent, for example "lumora://video/ms:video:12/clip".
+     * Whether the agent can use it depends on the agent: many models read pictures but not video or audio.
+     */
+    class File(val bytes: ByteArray, val mimeType: String, val uri: String)
 
     companion object {
         /** All pictures of one result together, before base64. The binder limit is about 1 MB of UTF-16. */
@@ -126,6 +135,22 @@ class ToolResult private constructor(
             } else data
             return ToolResult(out.toString(2), out, false, kept)
         }
+
+        /**
+         * JSON plus files (and optionally pictures), sharing the [MAX_IMAGE_BYTES] limit, pictures first. Files past
+         * the limit are left out, and the JSON says how many were ("filesLeftOut").
+         */
+        fun withFiles(data: JSONObject, files: List<File>, images: List<Image> = emptyList()): ToolResult {
+            var total = 0
+            val keptImages = images.takeWhile { total += it.bytes.size; total <= MAX_IMAGE_BYTES }
+            val keptFiles = if (keptImages.size < images.size) emptyList() else
+                files.takeWhile { total += it.bytes.size; total <= MAX_IMAGE_BYTES }
+            val out = JSONObject(data.toString()).apply {
+                if (keptImages.size < images.size) put("imagesLeftOut", images.size - keptImages.size)
+                if (keptFiles.size < files.size) put("filesLeftOut", files.size - keptFiles.size)
+            }
+            return ToolResult(out.toString(2), out, false, keptImages, keptFiles)
+        }
     }
 
     internal fun toJson(): JSONObject = JSONObject().apply {
@@ -136,6 +161,14 @@ class ToolResult private constructor(
                     .put("type", "image")
                     .put("data", java.util.Base64.getEncoder().encodeToString(img.bytes))
                     .put("mimeType", img.mimeType))
+            }
+            files.forEach { f ->
+                put(JSONObject()
+                    .put("type", "resource")
+                    .put("resource", JSONObject()
+                        .put("uri", f.uri)
+                        .put("mimeType", f.mimeType)
+                        .put("blob", java.util.Base64.getEncoder().encodeToString(f.bytes))))
             }
         })
         if (structured != null) put("structuredContent", structured)
