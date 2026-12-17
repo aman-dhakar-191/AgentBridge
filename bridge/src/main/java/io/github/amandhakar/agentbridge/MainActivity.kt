@@ -375,6 +375,9 @@ private fun ConnectorTab() {
     }
 
     HorizontalDivider()
+    PopupSettings(serverOn)
+
+    HorizontalDivider()
     BatterySettings(prefs)
 
     HorizontalDivider()
@@ -474,5 +477,58 @@ private fun Choice(label: String, options: List<Pair<Int, String>>, value: Int, 
                 }
             }
         }
+    }
+}
+
+/**
+ * Whether agent actions can pop up, with the three phone settings that can stop them (all notifications, the
+ * Agent actions category's pop-up, Live Updates) and a test. HyperOS can keep pop-ups off for a new category.
+ */
+@Composable
+private fun PopupSettings(serverOn: Boolean) {
+    val ctx = LocalContext.current
+    val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+    var check by remember { mutableIntStateOf(0) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) check++ }
+        lifecycle.lifecycle.addObserver(o)
+        onDispose { lifecycle.lifecycle.removeObserver(o) }
+    }
+    val allowed = remember(check) { nm.areNotificationsEnabled() }
+    val popUp = remember(check) {
+        (nm.getNotificationChannel(BridgeService.ACTIONS_CHANNEL)?.importance ?: 0) >= android.app.NotificationManager.IMPORTANCE_HIGH
+    }
+    val live = remember(check) { if (Build.VERSION.SDK_INT >= 36) nm.canPostPromotedNotifications() else null }
+    Text("Agent action pop-ups", style = MaterialTheme.typography.titleMedium)
+    Text(
+        "Notifications: ${if (allowed) "on" else "off"}\n" +
+            "Agent actions pop-up: ${if (popUp) "on" else "off"}\n" +
+            "Live Updates: ${when (live) { null -> "needs Android 16"; true -> "on"; false -> "off" }}",
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Text(
+        "If an action doesn't pop up, open Agent actions and turn on Floating notifications (HyperOS) or Pop on screen. " +
+            "For the status bar chip and island, also turn on Live notifications.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = {
+            val channel = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, BridgeService.ACTIONS_CHANNEL)
+            try { ctx.startActivity(channel) } catch (_: Exception) {
+                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            }
+        }) { Text("Agent actions") }
+        OutlinedButton(onClick = {
+            val promoted = Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS").putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+            try { ctx.startActivity(promoted) } catch (_: Exception) {
+                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            }
+        }) { Text("Live notifications") }
+    }
+    Button(onClick = { LiveActivity.test() }, enabled = serverOn) {
+        Text(if (serverOn) "Test pop-up" else "Turn the connector on to test")
     }
 }

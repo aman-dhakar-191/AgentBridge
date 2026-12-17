@@ -45,6 +45,18 @@ object LiveActivity {
         latest.update { if (it != null && it.at == at && running.value == 0) null else it }
     }
 
+    /** A sample action for the "Test pop-up" button: shows running, then done 1.5 s later. Not counted. */
+    fun test() {
+        val serial = starts.incrementAndGet()
+        val at = System.currentTimeMillis()
+        latest.value = Action("Agent Bridge", "Test pop-up", Outcome.RUNNING, 0, at, serial)
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (latest.value?.serial == serial) {
+                latest.value = Action("Agent Bridge", "Test pop-up", Outcome.DONE, 1_500, System.currentTimeMillis(), serial)
+            }
+        }, 1_500)
+    }
+
     fun reset() {
         latest.value = null
         running.value = 0
