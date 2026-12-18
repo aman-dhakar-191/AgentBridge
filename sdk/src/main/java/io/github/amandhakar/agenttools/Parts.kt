@@ -108,18 +108,23 @@ internal class Parts(
          * Returns [first] itself when it isn't an envelope.
          */
         suspend fun join(first: String, fetch: suspend (id: String, index: Int) -> String): String {
-            if (first.length > 4_096 || !first.contains(AgentTools.RESPONSE_PARTS)) return first
+            // Android's JSON writes "/" as "\/", so look for the key's first word, not the whole key, then parse.
+            if (first.length > 4_096 || !first.contains("agenttools")) return first
             val env = try { JSONObject(first) } catch (_: JSONException) { return first }
             val parts = env.optJSONObject(AgentTools.RESPONSE_PARTS) ?: return first
             val id = parts.getString("id")
             val count = parts.getInt("count")
-            val sb = StringBuilder(parts.optInt("length", count * PIECE_CHARS))
+            val length = parts.optInt("length", count * PIECE_CHARS)
+            val sb = StringBuilder(length)
             for (i in 0 until count) {
                 val piece = JSONObject(fetch(id, i))
                 piece.optJSONObject("error")?.let {
                     throw AgentToolException(it.optInt("code"), "Piece ${i + 1} of $count: ${it.optString("message")}")
                 }
                 sb.append(piece.getJSONObject("result").getString("data"))
+            }
+            if (sb.length != length) {
+                throw AgentToolException(JsonRpc.INTERNAL_ERROR, "The answer came in $count pieces but ${sb.length} of $length characters arrived.")
             }
             return sb.toString()
         }

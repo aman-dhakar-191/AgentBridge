@@ -38,6 +38,29 @@ class PartsTest {
     }
 
     @Test
+    fun envelopeWithAndroidsEscapedSlashesIsStillJoined() = runBlocking {
+        // Android's org.json writes "/" as "\/" (the JVM's doesn't), which hid the envelope's key from 0.14.0-0.14.2.
+        val parts = Parts(pieceChars = 100)
+        val long = response(700)
+        val envelope = parts.wrap(1, 7, long, callerTakesPieces = true).replace("/", "\\/")
+        assertTrue(envelope.contains("agenttools\\/parts"))
+        assertEquals(long, Parts.join(envelope) { id, i -> parts.answer(1, partRequest(id, i))!! })
+    }
+
+    @Test
+    fun missingPiecesAreAnErrorNotAShortAnswer() = runBlocking {
+        val parts = Parts(pieceChars = 100)
+        val envelope = parts.wrap(1, 7, response(700), callerTakesPieces = true)
+        val cut = try {
+            Parts.join(envelope) { _, i -> JsonRpc.result(99, JSONObject().put("data", "x").put("index", i)).toString() }
+            false
+        } catch (_: AgentToolException) {
+            true
+        }
+        assertTrue(cut)
+    }
+
+    @Test
     fun onlyTheCallerGetsThePieces() {
         val parts = Parts(pieceChars = 100)
         val id = JSONObject(parts.wrap(1, 7, response(500), true)).getJSONObject(AgentTools.RESPONSE_PARTS).getString("id")

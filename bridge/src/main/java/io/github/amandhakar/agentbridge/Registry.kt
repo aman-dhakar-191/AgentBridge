@@ -132,9 +132,11 @@ class Registry(context: Context) : ToolBackend {
         val readOnly = tool.json.optJSONObject("annotations")?.optBoolean("readOnlyHint", false) == true
         client.callTool(tool.provider, tool.name, arguments, if (readOnly) READ_CALL_TIMEOUT_MS else ACT_CALL_TIMEOUT_MS)
     } catch (e: AgentToolException) {
-        McpHandler.errorResult(e.message ?: "The app refused the call")
+        McpHandler.errorResult("${e.message ?: "The app refused the call"} (Agent Bridge ${BuildConfig.VERSION_NAME})")
     } catch (e: Exception) {
-        McpHandler.errorResult("${tool.provider.label} didn't answer: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
+        McpHandler.errorResult(
+            "${tool.provider.label} didn't answer: ${e.javaClass.simpleName} ${e.message.orEmpty()} (Agent Bridge ${BuildConfig.VERSION_NAME})",
+        )
     }
 
     /** Events from every app that has them on, oldest first, as one tool result. */
