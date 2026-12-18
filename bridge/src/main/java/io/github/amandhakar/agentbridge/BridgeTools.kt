@@ -24,7 +24,7 @@ object BridgeTools {
         {
           "name": "$GET_EVENTS",
           "title": "Events from phone apps",
-          "description": "[Agent Bridge] Things apps on the phone recorded for agents, such as missed calls, oldest first. By default only events not yet marked seen. Returns a cursor to pass to $MARK_SEEN once you have dealt with them.",
+          "description": "[Agent Bridge ${BuildConfig.VERSION_NAME}] Things apps on the phone recorded for agents, such as missed calls, oldest first. By default only events not yet marked seen. Returns a cursor to pass to $MARK_SEEN once you have dealt with them.",
           "inputSchema": {
             "type": "object",
             "properties": {

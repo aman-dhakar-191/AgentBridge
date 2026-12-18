@@ -111,7 +111,7 @@ class McpHandler(
                     .put("serverInfo", JSONObject().put("name", "Agent Bridge").put("version", version))
                     .put(
                         "instructions",
-                        "Tools from apps on the user's Android phone. Each tool name starts with the app's name. " +
+                        "Agent Bridge $version: tools from apps on the user's Android phone. Each tool name starts with the app's name. " +
                             "Tools that change something or reach someone usually ask the user to confirm on the phone first (the user can turn that off per app), " +
                             "so a call can wait up to 2 minutes for their tap. bridge__get_events returns things apps recorded, " +
                             "such as missed calls; after reading them, pass its cursor to bridge__mark_events_seen.",
@@ -125,7 +125,12 @@ class McpHandler(
                 val started = System.currentTimeMillis()
                 val arguments = params.optJSONObject("arguments") ?: JSONObject()
                 onToolStart(name)
-                val result = backend.callTool(name, arguments)
+                val result = backend.callTool(name, arguments).let { r ->
+                    // Never hand the agent an empty answer: it can't tell that from "nothing found".
+                    if ((r.optJSONArray("content")?.length() ?: 0) == 0) {
+                        errorResult("$name came back with nothing in it, which is a fault in the phone app or Agent Bridge $version, not an empty search. Try again, or ask for less.")
+                    } else r
+                }
                 onToolCall(ToolCallRecord(name, arguments, result, started, System.currentTimeMillis() - started, ctx.session?.client))
                 JsonRpc.result(id, result)
             }

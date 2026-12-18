@@ -131,7 +131,8 @@ class AgentToolClient(
         response.optJSONObject("error")?.let {
             throw AgentToolException(it.optInt("code"), it.optString("message"))
         }
-        return response.optJSONObject("result") ?: JSONObject()
+        return response.optJSONObject("result")
+            ?: throw AgentToolException(JsonRpc.INTERNAL_ERROR, "The app's answer had neither a result nor an error.")
     }
 
     private suspend fun send(provider: ToolProvider, message: String, waitMs: Long): String {
