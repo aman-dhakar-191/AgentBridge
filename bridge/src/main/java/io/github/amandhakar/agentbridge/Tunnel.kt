@@ -40,6 +40,7 @@ class Tunnel(private val context: Context, private val port: Int) {
         thread = null
         generation++
         BridgeState.addressLive.value = false
+        BridgeState.addressDown.value = false
         BridgeState.publicBase.value = null
         BridgeState.tunnelStatus.value = "Off"
     }
@@ -50,6 +51,7 @@ class Tunnel(private val context: Context, private val port: Int) {
             val named = token.isNotEmpty()
             val gen = ++generation
             BridgeState.addressLive.value = false
+            BridgeState.addressDown.value = false
             BridgeState.tunnelStatus.value = "Connecting…"
             BridgeState.publicBase.value = if (named && host.isNotEmpty()) "https://$host" else null
             val cmd = mutableListOf(bin.absolutePath, "tunnel", "--no-autoupdate", "--protocol", "http2")
@@ -96,6 +98,7 @@ class Tunnel(private val context: Context, private val port: Int) {
             if (!running) break
             generation++
             BridgeState.addressLive.value = false
+            BridgeState.addressDown.value = false
             BridgeState.publicBase.value = null
             BridgeState.tunnelStatus.value = "Disconnected, retrying…"
             if (System.currentTimeMillis() - started > 60_000) backoff = 2_000L
@@ -114,6 +117,7 @@ class Tunnel(private val context: Context, private val port: Int) {
         var wasLive = false
         var everLive = false // an address that worked once is never thrown away, only re-checked
         var misses = 0
+        var failing = false
         fun current() = running && generation == gen
         while (current()) {
             val base = BridgeState.publicBase.value
@@ -128,19 +132,26 @@ class Tunnel(private val context: Context, private val port: Int) {
                     misses = 0
                     when (AddressCheck.health(base)) {
                         AddressCheck.Reach.OK -> {
+                            if (failing) BridgeState.log("${now()} Public address answers again")
+                            failing = false
                             if (!wasLive) BridgeState.log("Public address is live: $host answered /health after ${minutes} min")
                             wasLive = true
                             everLive = true
                             set(gen, true, "Connected, address is live")
                         }
                         AddressCheck.Reach.PHONE_DNS_CACHED -> {
+                            failing = false
                             if (!wasLive) BridgeState.log("Public DNS has $host; this phone's DNS still says not found (cached), which doesn't affect Claude")
                             wasLive = true
                             everLive = true
                             set(gen, true, "Connected, address is live (this phone hasn't caught up yet)")
                         }
-                        AddressCheck.Reach.FAILED ->
-                            set(gen, wasLive, if (wasLive) "Connected, but the address didn't answer just now" else "Address published, waiting for it to answer…")
+                        AddressCheck.Reach.FAILED -> {
+                            if (wasLive && !failing) BridgeState.log("${now()} Public address didn't answer /health; checking again in 30 s")
+                            failing = wasLive
+                            // Not live while it doesn't answer, so the screen never says "Live" and "didn't answer" at once.
+                            set(gen, false, if (wasLive) "Connected, but the address isn't answering right now. Checking again in 30 s." else "Address published, waiting for it to answer…", down = wasLive)
+                        }
                     }
                 }
                 AddressCheck.Dns.NOT_FOUND -> {
@@ -161,13 +172,14 @@ class Tunnel(private val context: Context, private val port: Int) {
                     if (!wasLive) set(gen, false, "Registered, couldn't check the public address (no answer from public DNS)")
             }
             // Once live, a check every 10 minutes is plenty, and each one wakes the radio.
-            if (!sleep(if (wasLive) 600_000 else 15_000)) return
+            if (!sleep(if (failing) 30_000 else if (wasLive) 600_000 else 15_000)) return
         }
     }
 
-    private fun set(gen: Int, live: Boolean, status: String) {
+    private fun set(gen: Int, live: Boolean, status: String, down: Boolean = false) {
         if (!running || generation != gen) return
         BridgeState.addressLive.value = live
+        BridgeState.addressDown.value = down
         BridgeState.tunnelStatus.value = status
     }
 
@@ -185,4 +197,6 @@ class Tunnel(private val context: Context, private val port: Int) {
     } catch (_: Exception) {
         emptyList()
     }
+
+    private fun now(): String = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
 }
