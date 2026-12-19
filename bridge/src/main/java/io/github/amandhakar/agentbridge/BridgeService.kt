@@ -62,7 +62,8 @@ class BridgeService : Service() {
             BridgeTile.refresh(ctx)
         }
 
-        fun stop(ctx: Context) {
+        fun stop(ctx: Context, why: String = "You turned it off") {
+            RunLog.stopWhy = why
             Prefs(ctx).wantOn = false
             ctx.stopService(Intent(ctx, BridgeService::class.java))
             BridgeTile.refresh(ctx)
@@ -91,6 +92,7 @@ class BridgeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            RunLog.stopWhy = "You tapped Stop in the notification"
             Prefs(this).wantOn = false
             stopSelf()
             return START_NOT_STICKY
@@ -109,6 +111,7 @@ class BridgeService : Service() {
 
     private fun startAll() {
         if (server == null) {
+            RunLog.noteStart(this)
             val registry = (application as BridgeApp).registry
             val handler = McpHandler(
                 registry,
@@ -127,6 +130,7 @@ class BridgeService : Service() {
                 BridgeState.serverOn.value = true
             } catch (e: Exception) {
                 BridgeState.tunnelStatus.value = "Couldn't start the local server: ${e.message}"
+                RunLog.record(this, "Couldn't start", "the local server didn't start (${e.message})")
                 return
             }
         }
@@ -180,6 +184,7 @@ class BridgeService : Service() {
             override fun onReceive(c: Context, i: Intent) {
                 when (i.action) {
                     Intent.ACTION_SCREEN_OFF -> {
+                        RunLog.alive(c)
                         screenOffSince = System.currentTimeMillis()
                         armScreenTimer()
                     }
@@ -258,14 +263,18 @@ class BridgeService : Service() {
         val was = BridgeState.paused.value
         BridgeState.paused.value = why
         if (why != null) {
-            if (was == null) {
-                tunnel?.stop()
-                BridgeState.logMcp("Tunnel paused to save battery ($why)")
-            }
+            if (was == null) tunnel?.stop()
+            RunLog.alive(this)
+            RunLog.record(
+                this, "Paused",
+                if (why == "screen off") "the screen had been off for ${min} min. Resumes when you unlock."
+                else "battery at ${prefs.pauseBelowBatteryPct}% or lower and not charging. Resumes when you charge.",
+            )
             BridgeState.tunnelStatus.value = "Paused ($why). " +
                 if (why == "screen off") "Resumes when you unlock." else "Resumes when you charge."
         } else {
-            BridgeState.logMcp("Tunnel resumed")
+            RunLog.alive(this)
+            RunLog.record(this, "Resumed", if (was == "screen off") "you unlocked the phone" else "the phone is charging or the battery is back up")
             startTunnel()
         }
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
@@ -537,6 +546,8 @@ class BridgeService : Service() {
         if (ms < 1000) "under a second" else String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
 
     override fun onDestroy() {
+        RunLog.noteCleanStop(this, "Stopped", RunLog.stopWhy ?: "Android stopped the connector's service")
+        RunLog.stopWhy = null
         powerReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         powerReceiver = null
         BridgeState.paused.value = null

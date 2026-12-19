@@ -29,7 +29,7 @@ class BridgeTile : TileService() {
     override fun onClick() {
         super.onClick()
         if (Prefs(this).wantOn) {
-            BridgeService.stop(this)
+            BridgeService.stop(this, "You turned it off from the Quick Settings tile")
         } else {
             try {
                 BridgeService.start(this)

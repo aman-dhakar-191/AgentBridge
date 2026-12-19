@@ -10,6 +10,8 @@ object BridgeState {
     val publicBase = MutableStateFlow<String?>(null)
     /** True once the public address resolves in public DNS and answers /health (see [AddressCheck]). */
     val addressLive = MutableStateFlow(false)
+    /** True while an address that worked before isn't answering (e.g. Cloudflare returning 502 for a moment). */
+    val addressDown = MutableStateFlow(false)
     /** The named-tunnel token in use ("" for a quick tunnel), set when the tunnel starts. */
     @Volatile var tunnelToken: String = ""
     /** The activity log (newest first), as saved by [ActivityLog]. */

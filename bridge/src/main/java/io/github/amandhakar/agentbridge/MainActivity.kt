@@ -89,6 +89,15 @@ class MainActivity : ComponentActivity() {
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    override fun onResume() {
+        super.onResume()
+        // The switch says on but the phone closed the connector: start it again, so the two agree. Its start
+        // records why it had stopped (see RunLog.noteStart).
+        if (Prefs(this).wantOn && !BridgeState.serverOn.value) {
+            try { BridgeService.start(this) } catch (_: Exception) {}
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -371,6 +380,10 @@ private fun ConnectorTab() {
     val tunnel by BridgeState.tunnelStatus.collectAsStateWithLifecycle()
     val base by BridgeState.publicBase.collectAsStateWithLifecycle()
     val live by BridgeState.addressLive.collectAsStateWithLifecycle()
+    val down by BridgeState.addressDown.collectAsStateWithLifecycle()
+    val paused by BridgeState.paused.collectAsStateWithLifecycle()
+    val runEvents by RunLog.events.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { RunLog.load(ctx) } }
     val calls by BridgeState.activity.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { ActivityLog.load(ctx) } }
     val log by BridgeState.tunnelLog.collectAsStateWithLifecycle()
@@ -388,8 +401,10 @@ private fun ConnectorTab() {
             if (it) BridgeService.start(ctx) else BridgeService.stop(ctx)
         })
     }
-    Text("Local server: " + if (serverOn) "on (127.0.0.1:${BridgeService.PORT})" else "off")
-    Text("Tunnel: $tunnel")
+    ConnectorState(on, serverOn, paused, live, down, runEvents.firstOrNull())
+    Text("Local server: " + if (serverOn) "on (127.0.0.1:${BridgeService.PORT})" else "off", style = MaterialTheme.typography.bodySmall)
+    Text("Tunnel: $tunnel", style = MaterialTheme.typography.bodySmall)
+    if (runEvents.isNotEmpty()) RecentStops(runEvents)
 
     val url = remember(base, secretVersion) { BridgeService.connectorUrl(ctx, base) }
     if (url != null) {
@@ -397,8 +412,12 @@ private fun ConnectorTab() {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Connector URL", fontWeight = FontWeight.Medium)
                 Text(
-                    if (live) "Live: Claude can reach it now."
-                    else "Not live yet: Cloudflare hasn't published this address. Wait until it says live before adding it to Claude, or Claude may remember it as not found for a while.",
+                    when {
+                        live -> "Live: Claude can reach it now."
+                        paused != null -> "Paused: Claude can't reach it until the connector resumes."
+                        down -> "Not answering right now: Claude gets an error until it comes back. Checking again every 30 s."
+                        else -> "Not live yet: Cloudflare hasn't published this address. Wait until it says live before adding it to Claude, or Claude may remember it as not found for a while."
+                    },
                     color = if (live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -458,7 +477,7 @@ private fun ConnectorTab() {
         prefs.tunnelToken = token
         prefs.tunnelHost = host
         if (on) {
-            BridgeService.stop(ctx)
+            BridgeService.stop(ctx, "Restarted to use your new tunnel settings")
             BridgeService.start(ctx)
         }
     }) { Text("Save") }
@@ -489,6 +508,48 @@ private fun ConnectorTab() {
     if (showLog) {
         SelectionContainer {
             Text(log.takeLast(60).joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** One plain line on what the connector is doing now, and why when it isn't running. */
+@Composable
+private fun ConnectorState(on: Boolean, serverOn: Boolean, paused: String?, live: Boolean, down: Boolean, last: RunLog.Event?) {
+    val why = last?.let { "${it.what} at ${RunLog.time(it.at)}: ${it.why}" }
+    val (text, bad) = when {
+        !on -> (if (last?.what == "Stopped") "Off. $why" else "Off.") to false
+        !serverOn -> ("Starting…" + (last?.takeIf { it.what == "Stopped" }?.let { " It had stopped at ${RunLog.time(it.at)}: ${it.why}." } ?: "")) to true
+        paused != null -> (if (last?.what == "Paused") why!! else "Paused ($paused).") to true
+        live -> "Running. Claude can reach your apps." to false
+        down -> "Running, but the address isn't answering right now." to true
+        else -> "Running. Waiting for the address to go live." to false
+    }.let { (t, b) ->
+        // While running again, still say why it last stopped, so a stop overnight is visible the next morning.
+        val lastStop = last?.takeIf { on && serverOn && paused == null && it.what == "Stopped" }
+        (if (lastStop != null) "$t Last stopped at ${RunLog.time(lastStop.at)}: ${lastStop.why}." else t) to b
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Text(
+            text,
+            Modifier.padding(12.dp),
+            color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/** The latest stops, pauses and resumes, with when and why, so a stop overnight can be traced the next day. */
+@Composable
+private fun RecentStops(events: List<RunLog.Event>) {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = !open }) {
+        Text(if (open) "Hide recent stops and pauses" else "Recent stops and pauses (${events.size})")
+    }
+    androidx.compose.animation.AnimatedVisibility(open) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (e in events) {
+                Text("${RunLog.time(e.at)}  ${e.what}: ${e.why}", style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
