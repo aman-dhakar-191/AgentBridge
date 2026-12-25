@@ -23,6 +23,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     publishing {
         singleVariant("release") {
             withSourcesJar()
@@ -43,6 +47,8 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // android.jar's org.json is only a stub in unit tests
     testImplementation("org.json:json:20240303")
+    // Draws the Agent access screen in unit tests, without a phone.
+    testImplementation("org.robolectric:robolectric:4.15.1")
 }
 
 afterEvaluate {

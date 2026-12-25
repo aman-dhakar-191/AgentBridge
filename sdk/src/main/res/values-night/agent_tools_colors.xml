@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Agent access screen. An app overrides agent_tools_accent and agent_tools_on_accent with its own. -->
+    <color name="agent_tools_accent">#FFC5A6FF</color>
+    <color name="agent_tools_on_accent">#FF0F1118</color>
+    <color name="agent_tools_bg">#FF0F1118</color>
+    <color name="agent_tools_surface">#FF181B24</color>
+    <color name="agent_tools_container">#FF1F2330</color>
+    <color name="agent_tools_container_high">#FF272B3A</color>
+    <color name="agent_tools_text">#FFF2F1F7</color>
+    <color name="agent_tools_text_dim">#FFA8ACBD</color>
+    <color name="agent_tools_outline">#FF767A8C</color>
+    <color name="agent_tools_divider">#FF2C3040</color>
+    <color name="agent_tools_ok">#FF5FD39A</color>
+    <color name="agent_tools_warn">#FFFFC77A</color>
+    <color name="agent_tools_error">#FFFF8A8A</color>
+</resources>

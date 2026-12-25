@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- An app that is always dark sets this to true, so the screen is dark even when the phone is light. -->
+    <bool name="agent_tools_dark_only">false</bool>
+    <!-- An app with private content sets this to true to block screenshots of the screen. -->
+    <bool name="agent_tools_secure">false</bool>
+</resources>

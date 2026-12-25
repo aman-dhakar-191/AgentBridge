@@ -26,6 +26,13 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon :sdk:testDebugUnitTest :bridge:testDebugUnitTest
 
+      - name: Keep the drawings of the Agent access screen
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-access-screens
+          path: sdk/build/screens/*.png
+          retention-days: 14
+
       - name: Cache cloudflared
         id: cf-cache
         uses: actions/cache@v4

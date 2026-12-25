@@ -31,7 +31,7 @@ ivy("https://github.com/aman-dhakar-191/AgentBridge/releases/download/") {
     content { includeGroup("aman-dhakar-191") }
 }
 // app/build.gradle.kts (the SDK also needs kotlinx-coroutines-android and androidx core-ktx):
-implementation("aman-dhakar-191:agent-tools-sdk:0.14.3@aar")
+implementation("aman-dhakar-191:agent-tools-sdk:0.15.0@aar")
 ```
 
 Extend `AgentToolService`, return your `AgentTool`s, and declare the service with the
@@ -52,6 +52,11 @@ minutes and answers with `{"agenttools/parts": {id, count, length}}`, and the ag
 what really fits in one binder reply (0.14.2 makes this the default and answers with an error, not silence, when a
 reply is too big).
 Apps on either side built with older SDKs keep working, since neither side sends pieces unless both can.
+
+Every tool app gets the same **Agent access** screen (`AgentTools.openAccessSettings(context)`): the agent apps
+allowed, each call with the agent's reason first, full details on tap, **Export** (CSV) and **Clear**. Give it your
+app's look by overriding `agent_tools_accent` and `agent_tools_on_accent` in `values/` and `values-night/`; set
+`agent_tools_dark_only` to true in an app that is always dark, and `agent_tools_secure` to block screenshots.
 
 To let agents hear about things that happened in your app (a missed call, a new order), return your settings switch
 from `eventsEnabled()` and call `AgentEvents.record(context, type, title, data)`. Agent Bridge offers them as
