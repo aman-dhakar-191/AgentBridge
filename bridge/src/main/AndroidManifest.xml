@@ -65,6 +65,10 @@
                 android:value="true" />
         </service>
 
+        <receiver
+            android:name=".DismissReceiver"
+            android:exported="false" />
+
         <!-- Apps the user allowed say "I recorded an event" here. The message carries no content. -->
         <receiver
             android:name=".EventsReceiver"

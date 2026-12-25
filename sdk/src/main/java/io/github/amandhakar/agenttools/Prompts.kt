@@ -97,14 +97,32 @@ internal object Prompts {
         accessShown.remove(key)
     }
 
-    suspend fun confirm(ctx: Context, caller: Caller, appName: String, what: String, reason: String): Answer = ask(
-        ctx,
-        title = "$appName: ${caller.label} asks to",
-        what = what,
-        why = if (reason.isBlank()) "No reason given." else "Why: $reason",
-        yes = "Do it",
-        no = "Cancel",
+    /**
+     * What a confirm question says. The agent's reason leads, with what will happen on the line under it; with no
+     * reason, what will happen is the title. [full] is shown when the question is opened out.
+     */
+    data class Wording(val title: String, val line: String, val full: String)
+
+    fun wording(what: String, reason: String): Wording {
+        if (reason.isBlank()) return Wording(what, "No reason given.", "$what\n\nNo reason given.")
+        // A long title is cut off, so then the whole reason is repeated below.
+        return Wording(reason, what, if (reason.length > 40) "$what\n\nWhy: $reason" else what)
+    }
+
+    private val VERBS = setOf(
+        "add", "block", "call", "clear", "create", "delete", "download", "edit", "install", "mark", "move", "open",
+        "pause", "play", "remove", "save", "send", "set", "share", "start", "stop", "uninstall", "update",
     )
+
+    /** The button that says yes: the action's own verb when the tool's title starts with one, such as "Send". */
+    fun yesLabel(title: String): String {
+        val first = title.trim().split(' ', '_').first().lowercase()
+        return if (first in VERBS) first.replaceFirstChar { it.uppercase() } else "Do it"
+    }
+
+    suspend fun confirm(
+        ctx: Context, caller: Caller, appName: String, what: String, reason: String, yes: String,
+    ): Answer = ask(ctx, wording(what, reason), "asked by ${caller.label}", yes = yes, no = "Cancel", what = what)
 
     private fun canNotify(ctx: Context): Boolean =
         ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED &&
@@ -122,7 +140,7 @@ internal object Prompts {
         return nm
     }
 
-    private suspend fun ask(ctx: Context, title: String, what: String, why: String, yes: String, no: String): Answer {
+    private suspend fun ask(ctx: Context, words: Wording, by: String, yes: String, no: String, what: String): Answer {
         if (!canNotify(ctx)) return Answer.CANT_ASK
         val nm = ensureChannel(ctx)
         val id = ids.incrementAndGet()
@@ -130,10 +148,10 @@ internal object Prompts {
         pending[id] = deferred
         val notification = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.agent_tools_ic)
-            .setContentTitle(title)
-            .setContentText(what)
-            .setSubText(why)
-            .setStyle(NotificationCompat.BigTextStyle().bigText("$what\n\n$why"))
+            .setContentTitle(words.title)
+            .setContentText(words.line)
+            .setSubText(by)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(words.full))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
@@ -157,12 +175,12 @@ internal object Prompts {
         val result = withTimeoutOrNull(TIMEOUT_MS) { deferred.await() }
         pending.remove(id)
         nm.cancel(id)
-        if (result == null) tellMissed(ctx, id, what, why)
+        if (result == null) tellMissed(ctx, id, what)
         return result ?: Answer.NO_ANSWER
     }
 
     /** A quiet note after a question nobody answered, so it doesn't just vanish. */
-    private fun tellMissed(ctx: Context, id: Int, what: String, why: String) {
+    private fun tellMissed(ctx: Context, id: Int, what: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(MISSED_CHANNEL) == null) {
             nm.createNotificationChannel(
@@ -171,12 +189,12 @@ internal object Prompts {
                 },
             )
         }
-        val text = "Nothing was done. Ask your agent again if you still want it.\n\n$what\n$why"
+        val text = "You didn't answer within 2 minutes, so nothing was done."
         val note = NotificationCompat.Builder(ctx, MISSED_CHANNEL)
             .setSmallIcon(R.drawable.agent_tools_ic)
-            .setContentTitle("You missed an agent's question")
-            .setContentText(what)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentTitle("Not done: $what")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$what\n\n$text"))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setAutoCancel(true)
             .build()

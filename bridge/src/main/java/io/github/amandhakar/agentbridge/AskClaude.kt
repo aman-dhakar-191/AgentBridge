@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.toBitmap
 import io.github.amandhakar.agenttools.AgentToolClient
 import io.github.amandhakar.agenttools.ToolProvider
 import org.json.JSONObject
@@ -69,14 +70,29 @@ object AskClaude {
             ctx, e.optLong("id").toInt(), shareIntent(ctx, text),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(ctx, CHANNEL)
+        val id = ("${provider.packageName}:${e.optLong("id")}").hashCode()
+        val at = runCatching { java.time.Instant.parse(e.optString("time")).toEpochMilli() }.getOrNull()
+        val icon = runCatching {
+            val size = (48 * ctx.resources.displayMetrics.density).toInt()
+            ctx.packageManager.getApplicationIcon(provider.packageName).toBitmap(size, size)
+        }.getOrNull()
+        val dismiss = PendingIntent.getBroadcast(
+            ctx, id, Intent(ctx, DismissReceiver::class.java).setAction("dismiss.$id").putExtra(DismissReceiver.ID, id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(ctx.getColor(R.color.accent))
+            .setLargeIcon(icon)
             .setContentTitle(title)
-            .setContentText("${provider.label}. Tap Ask Claude to open Claude with this typed in.")
+            .setContentText(if (at != null) "At ${RunLog.time(at)}" else "From ${provider.label}")
+            .setSubText("${provider.label} · via Agent Bridge")
             .setAutoCancel(true)
             .setContentIntent(ask)
             .addAction(0, "Ask Claude", ask)
-            .build()
+            .addAction(0, "Dismiss", dismiss)
+        if (at != null) b.setWhen(at).setShowWhen(true)
+        return b.build()
     }
 
     /** Opens Claude with [text] ready to send, or the share sheet when Claude doesn't take shared text. */

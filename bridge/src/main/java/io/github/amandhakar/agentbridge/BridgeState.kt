@@ -8,6 +8,9 @@ object BridgeState {
     val serverOn = MutableStateFlow(false)
     /** Whether the user wants the connector on: [Prefs.wantOn], here so screens follow it as it changes. */
     val wantOn = MutableStateFlow(false)
+    /** The latest action, if it failed: the quiet notification says so until something works. */
+    data class Failure(val tool: String, val at: Long)
+    val lastFailure = MutableStateFlow<Failure?>(null)
     /** False while the phone has no network at all. */
     val online = MutableStateFlow(true)
     /** Why the connector can't connect, in words for the user, or null while nothing is known to be wrong. */

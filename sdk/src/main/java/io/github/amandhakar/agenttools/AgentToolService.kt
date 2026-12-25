@@ -181,7 +181,7 @@ abstract class AgentToolService : Service() {
                 return refuse(AgentActivityLog.ERROR, e.message ?: "Invalid arguments")
             }
             val why = given.optString(AgentTools.ARG_REASON).trim().take(300)
-            when (Prompts.confirm(this, caller, app, what, why)) {
+            when (Prompts.confirm(this, caller, app, what, why, Prompts.yesLabel(tool.title ?: tool.name))) {
                 Prompts.Answer.YES -> Unit
                 Prompts.Answer.NO -> return refuse(AgentActivityLog.DECLINED, "The user cancelled this on the phone.")
                 Prompts.Answer.NO_ANSWER -> return refuse(

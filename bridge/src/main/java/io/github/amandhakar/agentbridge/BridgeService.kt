@@ -13,6 +13,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -136,6 +137,9 @@ class BridgeService : Service() {
                 BuildConfig.VERSION_NAME,
                 onToolCall = {
                     ActivityLog.record(applicationContext, it)
+                    BridgeState.lastFailure.value = if (it.result.optBoolean("isError")) {
+                        BridgeState.Failure(LiveActivity.title(registry, it.name), it.started)
+                    } else null
                     LiveActivity.finished(registry, it.name, it.result, it.durationMs)
                 },
                 onToolStart = { LiveActivity.started(registry, it) },
@@ -402,6 +406,14 @@ class BridgeService : Service() {
                 LiveActivity.count.collect { nm.notify(NOTIFICATION_ID, notification()) }
             }
             launch {
+                BridgeState.lastFailure.collect { nm.notify(NOTIFICATION_ID, notification()) }
+            }
+            launch {
+                // The log gives the notification its count of today's actions.
+                withContext(Dispatchers.IO) { ActivityLog.load(applicationContext) }
+                BridgeState.activity.collect { nm.notify(NOTIFICATION_ID, notification()) }
+            }
+            launch {
                 // The notification and the tile follow the connection, not just the switch.
                 combine(
                     BridgeState.serverOn, BridgeState.paused, BridgeState.online, BridgeState.problem,
@@ -446,8 +458,11 @@ class BridgeService : Service() {
         }
     }
 
-    private fun openIntent(): PendingIntent = PendingIntent.getActivity(
-        this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+    /** Opens the app; with [entry], at that call in the activity log. */
+    private fun openIntent(entry: Long = 0L): PendingIntent = PendingIntent.getActivity(
+        this, if (entry == 0L) 0 else 4,
+        Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_ENTRY, entry),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
     private fun stopIntent(): PendingIntent = PendingIntent.getService(
@@ -456,25 +471,31 @@ class BridgeService : Service() {
 
     /** The bridge's own notification: a silent, collapsed one-liner in the quiet channel, never promoted. */
     private fun notification(): Notification {
-        val n = LiveActivity.count.value
         val c = Connection.now(this)
+        val today = BridgeState.activity.value.count { dayLabel(it.time) == "Today" }
+        val failure = BridgeState.lastFailure.value.takeIf { c.phase == Connection.Phase.LIVE }
         val title = when (c.phase) {
-            Connection.Phase.LIVE -> "Agent Bridge is live"
-            Connection.Phase.PAUSED -> "Agent Bridge is paused"
-            Connection.Phase.PROBLEM, Connection.Phase.NOT_ANSWERING -> "Claude can't reach this phone"
-            else -> "Agent Bridge is connecting"
+            Connection.Phase.LIVE -> "Claude can reach your phone"
+            Connection.Phase.PAUSED ->
+                if (BridgeState.paused.value == "screen off") "Paused while the screen is off" else "Paused on low battery"
+            Connection.Phase.PROBLEM, Connection.Phase.NOT_ANSWERING -> "Can't reach your phone"
+            else -> "Connecting\u2026"
         }
         val text = when {
-            c.phase != Connection.Phase.LIVE -> c.detail
-            n == 0 -> "Waiting for your AI agent."
-            else -> "$n agent ${if (n == 1) "action" else "actions"} so far."
+            failure != null -> "Last action failed: ${failure.tool.lowercase()}. Tap to see why."
+            c.phase == Connection.Phase.LIVE -> if (today == 1) "1 action today." else "$today actions today."
+            c.phase == Connection.Phase.PAUSED ->
+                if (BridgeState.paused.value == "screen off") "Resumes when you unlock." else "Resumes when you charge."
+            c.starting -> "Claude can't reach your apps yet."
+            else -> c.detail
         }
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(getColor(R.color.accent))
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(openIntent())
+            .setContentIntent(openIntent(failure?.at ?: 0L))
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
@@ -511,8 +532,8 @@ class BridgeService : Service() {
                 chip = "✓ Done"
             }
             LiveActivity.Outcome.FAILED -> {
-                title = action.tool
-                text = "Didn't work. Your agent was told why."
+                title = "Couldn't ${action.tool.replaceFirstChar { it.lowercase() }}"
+                text = action.error.ifEmpty { "Your agent was told why." }
                 chip = "Failed"
             }
         }

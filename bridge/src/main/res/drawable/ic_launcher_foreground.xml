@@ -1,8 +1,7 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Two app tiles joined by a bridge arc -->
-    <path android:fillColor="#FFFFFFFF" android:pathData="M30,50h14v22h-14z" />
-    <path android:fillColor="#FFFFFFFF" android:pathData="M64,50h14v22h-14z" />
-    <path android:strokeColor="#FFFFD166" android:strokeWidth="5" android:fillColor="#00000000"
-        android:strokeLineCap="round" android:pathData="M37,50 Q54,26 71,50" />
+    <!-- A bridge: the deck over one arch (the app design guide's icon set). -->
+    <path android:strokeColor="#FFFFD166" android:strokeWidth="8" android:strokeLineCap="round"
+        android:fillColor="#00000000" android:pathData="M31,43H77" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M32,51h44v25h-9v-1a13,13 0,0 0,-26 0v1h-9z" />
 </vector>

@@ -74,6 +74,13 @@ object AgentActivityLog {
     /** Null when none were kept for this entry. */
     fun details(context: Context, entry: Entry): Details? = synchronized(lock) { store(context).details(entry.id) }
 
+    /**
+     * Writes the log as a CSV file and returns the share sheet for it, for an app that shows the log in a screen of
+     * its own (the Agent access screen has its own Export). Reads every call's details: run it off the main thread.
+     */
+    fun export(context: Context, appLabel: String): android.content.Intent =
+        ActivityExport.share(context, ActivityExport.write(context, appLabel))
+
     /** Erases the log, what was sent and received, and any exported copy still in the cache. */
     fun clear(context: Context) = synchronized(lock) {
         store(context).clear()
