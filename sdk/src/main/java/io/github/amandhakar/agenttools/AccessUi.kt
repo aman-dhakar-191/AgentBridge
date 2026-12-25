@@ -111,7 +111,8 @@ internal class Timeline(context: Context, private val lineColor: Int, private va
     override fun onDraw(canvas: Canvas) {
         if (childCount == 0) return
         val x = 9 * dp
-        fun dotY(child: View) = child.top + 30 * dp
+        // Level with the first line of each entry.
+        fun dotY(child: View) = child.top + 20 * dp
         paint.color = lineColor
         canvas.drawRect(x - dp, dotY(getChildAt(0)), x + dp, dotY(getChildAt(childCount - 1)), paint)
         for (i in 0 until childCount) {
