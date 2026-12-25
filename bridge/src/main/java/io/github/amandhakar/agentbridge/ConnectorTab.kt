@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,9 +117,14 @@ private fun ConnectorHome(open: (String) -> Unit, focus: Long, onFocused: () -> 
     val stopped = connection.phase == Connection.Phase.OFF || connection.phase == Connection.Phase.PAUSED
     var stream by remember { mutableStateOf(connection.starting) }
     var before by remember { mutableStateOf(connection.phase) }
+    // Each new start gets a new stream, also when "Try again" is tapped while the last one still shows red.
+    var runs by remember { mutableIntStateOf(0) }
     LaunchedEffect(connection.phase) {
         val fresh = before == Connection.Phase.OFF || before == Connection.Phase.PROBLEM || before == Connection.Phase.PAUSED
-        if (connection.starting && fresh) stream = true
+        if (connection.starting && fresh) {
+            stream = true
+            runs++
+        }
         if (stopped) stream = false
         before = connection.phase
     }
@@ -127,10 +133,12 @@ private fun ConnectorHome(open: (String) -> Unit, focus: Long, onFocused: () -> 
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             val colour = if (connection.starting) MaterialTheme.colorScheme.primary else toneColor(connection.tone)
             if (stream && !stopped) {
-                LightStream(
-                    connected = connection.phase == Connection.Phase.LIVE, failed = failed,
-                    onClick = { BridgeService.stop(ctx) }, onDone = { stream = false },
-                )
+                key(runs) {
+                    LightStream(
+                        connected = connection.phase == Connection.Phase.LIVE, failed = failed,
+                        onClick = { BridgeService.stop(ctx) }, onDone = { stream = false },
+                    )
+                }
                 Text(
                     "Tap the animation to turn it off", Modifier.padding(top = 12.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
