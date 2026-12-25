@@ -60,8 +60,9 @@ already speak this protocol.
 
 - **Look:** the app design guide: its own teal accent, Outfit and Manrope, a large title that shrinks on scroll.
 - **Connector tab (first):** one big button that says whether Claude can reach the phone (Live, Connecting, Paused,
-  or why it can't, with "Try again") and fills like water while it starts. Under it, a row for each settings page,
-  then the activity log, reason first, with Export and Clear.
+  or why it can't, with "Try again"). Under it, a row for each settings page,
+  then the activity log, reason first, with Export and Clear. While it starts, the "Light stream" animation takes
+  the button's place (phone, lock, tick), holding on the lock until the address is live and turning red on a failure.
 - **Apps tab:** every app that offers tools, whether it allowed the bridge, and on its own page its tools.
 - **Console tab:** pick any tool, fill in a form made from its input schema, run it and read the result. This is the
   test agent: it goes through exactly the same SDK path as Claude's calls.

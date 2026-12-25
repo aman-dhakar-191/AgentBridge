@@ -1,11 +1,6 @@
 package io.github.amandhakar.agentbridge
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -39,14 +34,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /**
- * The connector's one big button. While the connector is starting it fills like water and rocks, as the guide's Fill
- * download does for an unknown size; when Claude can reach the phone a tick pops in, and when it can't the button
- * turns red and shakes. The animation only runs while this is on screen.
+ * The connector's one big button: a tick pops in when Claude can reach the phone, and when it can't the button turns
+ * red and shakes. While the connector starts, [LightStream] takes its place.
  */
 @Composable
 fun PowerButton(c: Connection, colour: Color, onClick: () -> Unit) {
@@ -88,7 +80,6 @@ fun PowerButton(c: Connection, colour: Color, onClick: () -> Unit) {
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) { drawCircle(colour.copy(alpha = 0.16f)) }
-        if (c.starting) Water(colour)
         Canvas(Modifier.size(56.dp)) {
             val stroke = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             val u = size.width / 24f
@@ -109,27 +100,5 @@ fun PowerButton(c: Connection, colour: Color, onClick: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Water(colour: Color) {
-    val loop = rememberInfiniteTransition(label = "water")
-    val level by loop.animateFloat(0.37f, 0.57f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "level")
-    val wave by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1_400, easing = LinearEasing)), label = "wave")
-    Canvas(Modifier.fillMaxSize()) {
-        val top = size.height * (1f - level)
-        val amp = size.height * 0.04f
-        val path = Path().apply {
-            moveTo(0f, size.height)
-            var x = 0f
-            while (x <= size.width + 4f) {
-                lineTo(x, top + amp * sin((x / size.width * 2f + wave) * 2f * PI.toFloat()))
-                x += 4f
-            }
-            lineTo(size.width, size.height)
-            close()
-        }
-        drawPath(path, colour.copy(alpha = 0.38f))
     }
 }

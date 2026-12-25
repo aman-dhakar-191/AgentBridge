@@ -111,45 +111,65 @@ private fun ConnectorHome(open: (String) -> Unit, focus: Long, onFocused: () -> 
         if (connection.starting) { delay(15_000); slow = true }
     }
 
+    // The stream plays from a start until its tick, or its red look, has been seen.
+    val failed = connection.phase == Connection.Phase.PROBLEM || connection.phase == Connection.Phase.NOT_ANSWERING
+    val stopped = connection.phase == Connection.Phase.OFF || connection.phase == Connection.Phase.PAUSED
+    var stream by remember { mutableStateOf(connection.starting) }
+    var before by remember { mutableStateOf(connection.phase) }
+    LaunchedEffect(connection.phase) {
+        val fresh = before == Connection.Phase.OFF || before == Connection.Phase.PROBLEM || before == Connection.Phase.PAUSED
+        if (connection.starting && fresh) stream = true
+        if (stopped) stream = false
+        before = connection.phase
+    }
+
     Page("Agent Bridge") {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            val colour = when {
-                connection.starting -> MaterialTheme.colorScheme.primary
-                else -> toneColor(connection.tone)
-            }
-            PowerButton(connection, colour) {
-                if (Build.VERSION.SDK_INT >= 30) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                when (connection.phase) {
-                    Connection.Phase.OFF -> BridgeService.start(ctx)
-                    Connection.Phase.PROBLEM -> BridgeService.retry(ctx)
-                    else -> BridgeService.stop(ctx)
-                }
-            }
-            Column(
-                Modifier.padding(top = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(connection.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
-                val today = calls.count { dayLabel(it.time) == "Today" }
-                val stopped = runEvents.firstOrNull { it.what == "Stopped" }
-                val why = when {
-                    connection.starting && slow -> "This can take a few minutes. Claude can't reach you yet."
-                    connection.phase == Connection.Phase.LIVE && today > 0 ->
-                        "Address is live · " + if (today == 1) "1 action today" else "$today actions today"
-                    connection.phase == Connection.Phase.OFF && stopped != null ->
-                        "Stopped at ${RunLog.time(stopped.at)}: ${stopped.why}."
-                    else -> connection.detail
-                }
-                Text(why, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val colour = if (connection.starting) MaterialTheme.colorScheme.primary else toneColor(connection.tone)
+            if (stream && !stopped) {
+                LightStream(
+                    connected = connection.phase == Connection.Phase.LIVE, failed = failed,
+                    onClick = { BridgeService.stop(ctx) }, onDone = { stream = false },
+                )
                 Text(
-                    when (connection.phase) {
-                        Connection.Phase.OFF -> "Tap the button to turn it on"
-                        Connection.Phase.PROBLEM -> "Tap the button to try again"
-                        else -> "Tap the button to turn it off"
-                    },
+                    "Tap the animation to turn it off", Modifier.padding(top = 12.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                PowerButton(connection, colour) {
+                    if (Build.VERSION.SDK_INT >= 30) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    when (connection.phase) {
+                        Connection.Phase.OFF -> BridgeService.start(ctx)
+                        Connection.Phase.PROBLEM -> BridgeService.retry(ctx)
+                        else -> BridgeService.stop(ctx)
+                    }
+                }
+                Column(
+                    Modifier.padding(top = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(connection.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+                    val today = calls.count { dayLabel(it.time) == "Today" }
+                    val lastStop = runEvents.firstOrNull { it.what == "Stopped" }
+                    val why = when {
+                        connection.starting && slow -> "This can take a few minutes. Claude can't reach you yet."
+                        connection.phase == Connection.Phase.LIVE && today > 0 ->
+                            "Address is live · " + if (today == 1) "1 action today" else "$today actions today"
+                        connection.phase == Connection.Phase.OFF && lastStop != null ->
+                            "Stopped at ${RunLog.time(lastStop.at)}: ${lastStop.why}."
+                        else -> connection.detail
+                    }
+                    Text(why, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        when (connection.phase) {
+                            Connection.Phase.OFF -> "Tap the button to turn it on"
+                            Connection.Phase.PROBLEM -> "Tap the button to try again"
+                            else -> "Tap the button to turn it off"
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             val wide = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 48.dp)
             if (connection.canRetry) Button(onClick = { BridgeService.retry(ctx) }, wide) { Text("Try again") }

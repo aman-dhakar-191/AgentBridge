@@ -65,7 +65,7 @@ class ScreensTest {
         compose.waitUntil(5_000) { compose.onAllNodes(hasText("Looking up Ravi")).fetchSemanticsNodes().isNotEmpty() }
         tap("Looking up Ravi")
 
-        // The water never stops by itself, so the test moves the clock by hand while it runs.
+        // The start animation waits for the connector, so the test moves the clock by hand while it runs.
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread {
             BridgeState.wantOn.value = true
@@ -77,8 +77,11 @@ class ScreensTest {
             BridgeState.publicBase.value = "https://bridge.example.dev"
             BridgeState.addressLive.value = true
         }
+        // The stream plays out its tick and gives the button back.
+        compose.mainClock.advanceTimeBy(15_000)
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
+        compose.onAllNodesWithText("Claude can reach your apps").onFirst().assertExists()
         draw()
         compose.runOnUiThread {
             BridgeState.wantOn.value = false
