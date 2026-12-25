@@ -154,9 +154,11 @@ came through its connector:
 - why: every tool's schema gets an optional `reason` argument ("Why you are making this call ... for the user's
   activity log"). The SDK takes it out of the arguments before the tool runs, so tools never see it.
 
-Logs stay in each app's own files on the phone: the last 300 calls, at most 30 days. `AgentActivityLog.all()` and
-`clear()` let an app show it in its own settings; the SDK's Agent access screen shows it with a Clear button, and
-the bridge shows its own on the Connector tab.
+Logs stay on the phone, outside Android's backup: the last 300 calls, at most 30 days. Besides the short summary,
+the SDK keeps the whole of what was sent and what came back, up to 16,000 characters each per call (pictures and files
+are noted by type and size, not kept). `AgentActivityLog.all()`, `details()` and `clear()` let an app show it in its
+own settings. The SDK's Agent access screen shows it on a timeline, and its Export button shares it as a CSV file
+through the share sheet, only when the user taps it. The bridge shows its own log on the Connector tab.
 
 ## Known limits
 

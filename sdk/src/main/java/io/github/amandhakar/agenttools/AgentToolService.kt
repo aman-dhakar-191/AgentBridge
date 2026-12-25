@@ -129,7 +129,7 @@ abstract class AgentToolService : Service() {
             if (refused != null) {
                 if (method == "tools/call") {
                     val args = params.optJSONObject("arguments") ?: JSONObject()
-                    log(caller, params.optString("name"), args, AgentActivityLog.NOT_ALLOWED, refused, System.currentTimeMillis())
+                    log(caller, params.optString("name"), args, AgentActivityLog.NOT_ALLOWED, refused, System.currentTimeMillis(), refused)
                 }
                 return JsonRpc.error(id, JsonRpc.NOT_ALLOWED, refused)
             }
@@ -164,13 +164,13 @@ abstract class AgentToolService : Service() {
         val name = params.optString("name")
         val given = params.optJSONObject("arguments") ?: JSONObject()
         val tool = tools().firstOrNull { it.name == name } ?: run {
-            log(caller, name, given, AgentActivityLog.ERROR, "No such tool", started)
+            log(caller, name, given, AgentActivityLog.ERROR, "No such tool", started, "No such tool")
             return JsonRpc.error(id, JsonRpc.INVALID_PARAMS, "$app has no tool named '$name'")
         }
         // The reason is for the log; the tool itself gets the rest.
         val args = JSONObject(given.toString()).apply { remove(AgentTools.ARG_REASON) }
         fun refuse(outcome: String, message: String): JSONObject {
-            log(caller, name, given, outcome, message, started)
+            log(caller, name, given, outcome, message, started, message)
             return JsonRpc.result(id, ToolResult.error(message).toJson())
         }
         val confirm = tool.confirm
@@ -207,11 +207,14 @@ abstract class AgentToolService : Service() {
             if (result.isError) AgentActivityLog.ERROR else AgentActivityLog.DONE,
             if (result.isError) result.text.take(300) else "",
             started,
+            result.forLog(),
         )
         return JsonRpc.result(id, result.toJson())
     }
 
-    private fun log(caller: Caller, tool: String, given: JSONObject, outcome: String, message: String, started: Long) {
+    private fun log(
+        caller: Caller, tool: String, given: JSONObject, outcome: String, message: String, started: Long, reply: String,
+    ) {
         if (caller.isSelf) return
         try {
             AgentActivityLog.record(this, AgentActivityLog.Entry(
@@ -224,6 +227,9 @@ abstract class AgentToolService : Service() {
                 outcome = outcome,
                 message = message,
                 durationMs = System.currentTimeMillis() - started,
+            ), AgentActivityLog.Details(
+                sent = AgentActivityLog.cap(AgentActivityLog.withoutReason(given)),
+                reply = AgentActivityLog.cap(reply),
             ))
         } catch (_: Exception) {
             // A log that can't be written never stops the call.

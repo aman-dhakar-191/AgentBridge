@@ -16,7 +16,7 @@ object AgentTools {
     /** MCP protocol revision whose message shapes the SDK uses. */
     const val PROTOCOL_VERSION = "2025-06-18"
 
-    const val SDK_VERSION = "0.14.3"
+    const val SDK_VERSION = "0.15.0"
 
     /** Request that returns an app's recorded events: params {after: last id seen, limit}. Not part of MCP. */
     const val METHOD_EVENTS = "events/list"
@@ -49,7 +49,13 @@ object AgentTools {
     /** Listed under capabilities.experimental by apps whose events are on. */
     const val CAPABILITY_EVENTS = "agentEvents"
 
-    /** Opens the screen where the user sees and removes the agent apps allowed to use this app's tools. */
+    /**
+     * Opens the Agent access screen: the agent apps allowed to use this app's tools, and what they did.
+     *
+     * To give it your app's look, override these resources: the colours `agent_tools_accent` and
+     * `agent_tools_on_accent` (in both `values` and `values-night`), the bool `agent_tools_dark_only` for an app
+     * that is always dark, and the bool `agent_tools_secure` to block screenshots of it.
+     */
     fun openAccessSettings(context: Context) {
         context.startActivity(
             Intent(context, AgentAccessActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
@@ -192,6 +198,13 @@ class ToolResult private constructor(
             }
             return ToolResult(out.toString(2), out, false, keptImages, keptFiles)
         }
+    }
+
+    /** What the activity log keeps of this result: the text, and a note for each picture or file, not their bytes. */
+    internal fun forLog(): String = buildString {
+        append(text)
+        images.forEach { append("\n[picture, ${it.mimeType}, ${(it.bytes.size + 999) / 1000} KB, not kept]") }
+        files.forEach { append("\n[file ${it.uri}, ${it.mimeType}, ${(it.bytes.size + 999) / 1000} KB, not kept]") }
     }
 
     internal fun toJson(): JSONObject = JSONObject().apply {

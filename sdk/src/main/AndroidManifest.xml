@@ -24,5 +24,15 @@
             android:exported="false"
             android:label="Agent access"
             android:theme="@style/AgentTools.Theme" />
+        <!-- Lets the app picked in the share sheet read the CSV the user exported, and nothing else. -->
+        <provider
+            android:name="io.github.amandhakar.agenttools.AgentExportProvider"
+            android:authorities="${applicationId}.agenttools.export"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/agent_tools_paths" />
+        </provider>
     </application>
 </manifest>
