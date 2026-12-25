@@ -28,7 +28,10 @@ class BridgeTile : TileService() {
 
     override fun onClick() {
         super.onClick()
-        if (Prefs(this).wantOn) {
+        if (Prefs(this).wantOn && BridgeState.paused.value != null) {
+            // A tap on a paused tile asks about the pause, so it opens the app and leaves the connector on.
+            openApp(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } else if (Prefs(this).wantOn) {
             BridgeService.stop(this, "You turned it off from the Quick Settings tile")
         } else {
             try {
@@ -39,21 +42,28 @@ class BridgeTile : TileService() {
                 val open = Intent(this, MainActivity::class.java)
                     .putExtra(MainActivity.EXTRA_START, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (Build.VERSION.SDK_INT >= 34) {
-                    startActivityAndCollapse(PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_IMMUTABLE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    startActivityAndCollapse(open)
-                }
+                openApp(open)
             }
         }
         draw()
     }
 
+    private fun openApp(open: Intent) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startActivityAndCollapse(PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        } else {
+            @Suppress("DEPRECATION", "StartActivityAndCollapseDeprecated")
+            startActivityAndCollapse(open)
+        }
+    }
+
     private fun draw() {
         val tile = qsTile ?: return
         val on = Prefs(this).wantOn
-        tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        // Not lit while Claude can't get through.
+        val phase = if (on) Connection.now(this).phase else Connection.Phase.OFF
+        val stuck = phase == Connection.Phase.PROBLEM || phase == Connection.Phase.NOT_ANSWERING
+        tile.state = if (on && !stuck) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Agent Bridge"
         if (Build.VERSION.SDK_INT >= 29) {
             tile.subtitle = if (on) Connection.now(this).short else "Off"

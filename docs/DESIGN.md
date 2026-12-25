@@ -48,8 +48,9 @@ already speak this protocol.
   shared user id are refused. The user sees and removes approvals in `AgentAccessActivity`
   (`AgentTools.openAccessSettings(context)`).
 - **Confirm before acting.** A tool with `confirm = { args -> "Call Ravi (+91 …) now?" }` shows a notification
-  before every run and does nothing unless the user taps "Do it" within 2 minutes. The question shows the agent's
-  reason. Swiping it away is "no answer", not "Cancel", and a question that times out leaves a quiet note. Use it for anything that changes
+  before every run and does nothing unless the user says yes within 2 minutes (the button says "Send", "Call" and so
+  on when the tool's title starts with a verb, else "Do it"). The agent's reason is the headline, with the action
+  under it. Swiping it away is "no answer", not "Cancel", and a question that times out leaves a quiet note. Use it for anything that changes
   something or reaches someone.
 - The notification receiver isn't exported, so no app can answer for the user.
 - **What an app exposes is its own choice.** Lumora's Private Space is never exposed: Lumora has no tools in this
@@ -57,13 +58,15 @@ already speak this protocol.
 
 ## Agent Bridge
 
-- **Apps tab:** every app that offers tools, with its tools or the reason it can't be reached (for example, the
-  user hasn't allowed it yet).
-- **Console tab:** pick any tool, edit its JSON arguments, run it, see the raw result. This is the test agent: it
-  goes through exactly the same SDK path as Claude's calls.
-- **Connector tab:** says whether Claude can reach the phone (Live, Connecting, Not live yet, Not answering, Paused,
-  or why it can't connect, with "Try again"). The notification and the Quick Settings tile read the same state.
-  Activity, fixed address, battery, pop-ups and logs are each their own page. A foreground service runs
+- **Look:** the app design guide: its own teal accent, Outfit and Manrope, a large title that shrinks on scroll.
+- **Connector tab (first):** one big button that says whether Claude can reach the phone (Live, Connecting, Paused,
+  or why it can't, with "Try again") and fills like water while it starts. Under it, a row for each settings page,
+  then the activity log, reason first, with Export and Clear.
+- **Apps tab:** every app that offers tools, whether it allowed the bridge, and on its own page its tools.
+- **Console tab:** pick any tool, fill in a form made from its input schema, run it and read the result. This is the
+  test agent: it goes through exactly the same SDK path as Claude's calls.
+- **Connection:** the notification and the Quick Settings tile read the same state as the big button.
+- **Connector service:** a foreground service runs
   - an MCP server (Streamable HTTP, JSON responses, no server-sent stream) on `127.0.0.1:8765` only, and
   - `cloudflared`, built from Cloudflare's source for Android in CI and shipped inside the APK.
   The connector URL is `https://<tunnel>/mcp/<secret>`. The secret is 24 random bytes; anyone with the URL can call

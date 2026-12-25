@@ -91,6 +91,7 @@ object AgentTools {
  * @param readOnly true when the tool only reads. Shown to agents as a hint; it changes nothing on its own.
  * @param confirm  set it for anything that changes something or reaches someone (a call, a message, a delete).
  *                 Before [run], the app shows a notification with this text and runs the tool only on the user's tap.
+ *                 Name who it goes to before what is sent ("Send a text to Ravi: ..."): a popup cuts off long text.
  */
 class AgentTool(
     val name: String,

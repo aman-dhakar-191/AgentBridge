@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.AgentBridge" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/window_bg</item>
+    </style>
+    <color name="accent">#FF7DD0F0</color>
+    <color name="window_bg">#FF0F1118</color>
+</resources>

@@ -19,9 +19,13 @@ data class Connection(val phase: Phase, val title: String, val detail: String, v
             else -> Tone.PLAIN
         }
 
+    /** True from the switch going on until Claude can reach the phone: what the big button animates through. */
+    val starting: Boolean
+        get() = phase == Phase.STARTING || phase == Phase.CONNECTING || phase == Phase.NOT_LIVE
+
     /** Whether starting the tunnel again could help. */
     val canRetry: Boolean
-        get() = phase == Phase.PROBLEM || phase == Phase.NOT_ANSWERING || phase == Phase.NOT_LIVE
+        get() = phase == Phase.PROBLEM || phase == Phase.NOT_ANSWERING
 
     companion object {
         const val NO_INTERNET = "This phone has no internet connection."
@@ -38,25 +42,23 @@ data class Connection(val phase: Phase, val title: String, val detail: String, v
         ): Connection = when {
             !wantOn -> Connection(Phase.OFF, "Off", "Claude can't reach your apps.", "Off")
             paused != null -> Connection(
-                Phase.PAUSED, "Paused",
-                if (paused == "screen off") "The screen is off. Unlock the phone to resume."
-                else "The battery is low. Charge the phone to resume.",
+                Phase.PAUSED, if (paused == "screen off") "Paused while the screen is off" else "Paused to save battery",
+                if (paused == "screen off") "Resumes when you unlock the phone." else "The battery is low. Resumes when you charge.",
                 "Paused",
             )
-            !online -> Connection(Phase.PROBLEM, "Claude can't reach this phone", NO_INTERNET, "No internet")
-            problem != null -> Connection(Phase.PROBLEM, "Claude can't reach this phone", problem, "Not connected")
-            !serverOn -> Connection(Phase.STARTING, "Starting", "One moment.", "Starting")
-            live -> Connection(Phase.LIVE, "Live", "Claude can reach your apps.", "Live")
+            !online -> Connection(Phase.PROBLEM, CANT_REACH, NO_INTERNET, "No link")
+            problem != null -> Connection(Phase.PROBLEM, CANT_REACH, problem, "No link")
+            !serverOn -> Connection(Phase.STARTING, "Starting…", "Opening the tunnel.", "Connecting")
+            live -> Connection(Phase.LIVE, "Claude can reach your apps", "Address is live.", "Live")
             down -> Connection(
-                Phase.NOT_ANSWERING, "Not answering",
-                "The address isn't answering right now. Checking again every 30 seconds.", "Not answering",
+                Phase.NOT_ANSWERING, CANT_REACH,
+                "The address isn't answering right now. Checking again every 30 seconds.", "No link",
             )
-            !hasAddress -> Connection(Phase.CONNECTING, "Connecting", "Asking Cloudflare for a connection.", "Connecting")
-            else -> Connection(
-                Phase.NOT_LIVE, "Not live yet",
-                "Waiting for Cloudflare to publish the address. Add it to Claude only once it says Live.", "Not live yet",
-            )
+            !hasAddress -> Connection(Phase.CONNECTING, "Connecting…", "Usually a few seconds. Claude can't reach you yet.", "Connecting")
+            else -> Connection(Phase.NOT_LIVE, "Connecting…", "Checking Claude can reach you.", "Connecting")
         }
+
+        private const val CANT_REACH = "Claude can't reach your phone"
 
         /** The state now, read from [BridgeState]. */
         fun now(ctx: Context): Connection = of(

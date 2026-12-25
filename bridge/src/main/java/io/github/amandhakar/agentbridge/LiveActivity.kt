@@ -17,6 +17,8 @@ object LiveActivity {
         val app: String, val tool: String, val outcome: Outcome, val ms: Long, val at: Long, val serial: Int = 0,
         /** The tool app's package, for its icon; null for the bridge itself. */
         val pkg: String? = null,
+        /** For a failed action, what the app said. */
+        val error: String = "",
     )
 
     private val starts = java.util.concurrent.atomic.AtomicInteger()
@@ -41,7 +43,10 @@ object LiveActivity {
         running.update { (it - 1).coerceAtLeast(0) }
         count.update { it + 1 }
         val failed = result.optBoolean("isError", false)
-        latest.value = Action(app, tool, if (failed) Outcome.FAILED else Outcome.DONE, ms, System.currentTimeMillis(), starts.get(), pkg)
+        val error = if (failed) {
+            result.optJSONArray("content")?.optJSONObject(0)?.optString("text").orEmpty().substringBefore('\n').take(120)
+        } else ""
+        latest.value = Action(app, tool, if (failed) Outcome.FAILED else Outcome.DONE, ms, System.currentTimeMillis(), starts.get(), pkg, error)
     }
 
     /** Back to the idle line, unless another call started meanwhile. */
@@ -98,6 +103,9 @@ object LiveActivity {
             ?: name.replace('_', ' ').replaceFirstChar { it.uppercase() }
         return Triple(app, title, tool?.provider?.packageName)
     }
+
+    /** A tool's readable title, such as "Search contacts". */
+    fun title(registry: Registry, publicName: String): String = describe(registry, publicName).second
 
     /** "Search contacts" becomes "Searching contacts", for the line shown while an action runs. */
     fun doing(title: String): String {

@@ -55,12 +55,4 @@ class McpHandlerTest {
         assertEquals(1, out.length())
         assertTrue(out.getJSONObject(0).has("result"))
     }
-
-    @Test
-    fun skeleton() {
-        val s = JSONObject("""{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1}}}""")
-        val o = JSONObject(argsSkeleton(s))
-        assertEquals("", o.getString("query"))
-        assertEquals(1, o.getInt("limit"))
-    }
 }

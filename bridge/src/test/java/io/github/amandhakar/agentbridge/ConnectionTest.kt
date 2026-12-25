@@ -39,4 +39,28 @@ class ConnectionTest {
         assertTrue(Tunnel.tokenRefused("ERR Register tunnel error from server side error=\"Unauthorized: Invalid tunnel secret\""))
         assertFalse(Tunnel.tokenRefused("INF Registered tunnel connection"))
     }
+
+    @Test fun theButtonAnimatesUntilClaudeCanReachThePhone() {
+        assertTrue(of(serverOn = false).starting)
+        assertTrue(of(hasAddress = false).starting)
+        assertTrue(of().starting)
+        assertFalse(of(live = true).starting)
+        assertFalse(of(problem = "x").starting)
+    }
+
+    @Test fun toolNamesReadAsWords() {
+        assertEquals("Search contacts" to "Contacts", toolWords("contacts__search_contacts"))
+        assertEquals("Get events" to "Agent Bridge", toolWords("bridge__get_events"))
+    }
+
+    @Test fun theAddressIsShownWithoutItsSecret() {
+        assertEquals("bridge.example.dev/mcp/\u2022\u2022\u2022\u2022\u2022\u2022", masked("https://bridge.example.dev/mcp/s3cret"))
+    }
+
+    @Test fun appsSayWhereTheyStand() {
+        assertEquals(AppState.ALLOWED, appState(null))
+        assertEquals(AppState.NO_ANSWER, appState("Didn't answer within 8 seconds, so it was skipped. Tap Allow"))
+        assertEquals(AppState.NOT_ALLOWED, appState("The user didn't allow Agent Bridge to use Lumora."))
+        assertEquals(AppState.TROUBLE, appState("IllegalStateException: boom"))
+    }
 }

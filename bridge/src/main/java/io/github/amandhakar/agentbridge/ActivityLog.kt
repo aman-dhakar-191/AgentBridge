@@ -2,6 +2,8 @@ package io.github.amandhakar.agentbridge
 
 import android.content.Context
 import io.github.amandhakar.agenttools.AgentActivityLog
+import io.github.amandhakar.agenttools.AgentTools
+import org.json.JSONObject
 
 /**
  * The bridge's activity log: every tool call an agent made through the connector, with the agent's reason.
@@ -30,6 +32,10 @@ object ActivityLog {
                 outcome = outcome,
                 message = if (error) text.take(300) else "",
                 durationMs = r.durationMs,
+            ), AgentActivityLog.Details(
+                sent = JSONObject(r.arguments.toString()).apply { remove(AgentTools.ARG_REASON) }.toString()
+                    .take(AgentActivityLog.MAX_DETAIL_CHARS),
+                reply = text.take(AgentActivityLog.MAX_DETAIL_CHARS),
             ))
         } catch (_: Exception) {
         }

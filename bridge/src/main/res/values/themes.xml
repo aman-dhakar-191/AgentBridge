@@ -1,4 +1,8 @@
 <resources>
-    <style name="Theme.AgentBridge" parent="android:Theme.Material.Light.NoActionBar" />
-    <color name="ic_launcher_background">#FF1F3A5F</color>
+    <style name="Theme.AgentBridge" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/window_bg</item>
+    </style>
+    <color name="ic_launcher_background">#FF006685</color>
+    <color name="accent">#FF006685</color>
+    <color name="window_bg">#FFF7F7FA</color>
 </resources>
