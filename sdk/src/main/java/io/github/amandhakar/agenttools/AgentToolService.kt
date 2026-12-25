@@ -180,11 +180,16 @@ abstract class AgentToolService : Service() {
             } catch (e: Exception) {
                 return refuse(AgentActivityLog.ERROR, e.message ?: "Invalid arguments")
             }
-            when (Prompts.confirm(this, caller, app, what)) {
+            val why = given.optString(AgentTools.ARG_REASON).trim().take(300)
+            when (Prompts.confirm(this, caller, app, what, why)) {
                 Prompts.Answer.YES -> Unit
                 Prompts.Answer.NO -> return refuse(AgentActivityLog.DECLINED, "The user cancelled this on the phone.")
                 Prompts.Answer.NO_ANSWER -> return refuse(
                     AgentActivityLog.NO_ANSWER, "The user didn't confirm this on the phone within 2 minutes, so nothing was done.",
+                )
+                Prompts.Answer.DISMISSED -> return refuse(
+                    AgentActivityLog.NO_ANSWER,
+                    "The user didn't confirm this on the phone (they swiped the question away), so nothing was done.",
                 )
                 Prompts.Answer.CANT_ASK -> return refuse(
                     AgentActivityLog.ERROR, "$app can't ask the user to confirm because its notifications are off, so nothing was done.",

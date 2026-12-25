@@ -48,7 +48,8 @@ already speak this protocol.
   shared user id are refused. The user sees and removes approvals in `AgentAccessActivity`
   (`AgentTools.openAccessSettings(context)`).
 - **Confirm before acting.** A tool with `confirm = { args -> "Call Ravi (+91 …) now?" }` shows a notification
-  before every run and does nothing unless the user taps "Do it" within 2 minutes. Use it for anything that changes
+  before every run and does nothing unless the user taps "Do it" within 2 minutes. The question shows the agent's
+  reason. Swiping it away is "no answer", not "Cancel", and a question that times out leaves a quiet note. Use it for anything that changes
   something or reaches someone.
 - The notification receiver isn't exported, so no app can answer for the user.
 - **What an app exposes is its own choice.** Lumora's Private Space is never exposed: Lumora has no tools in this
@@ -60,7 +61,9 @@ already speak this protocol.
   user hasn't allowed it yet).
 - **Console tab:** pick any tool, edit its JSON arguments, run it, see the raw result. This is the test agent: it
   goes through exactly the same SDK path as Claude's calls.
-- **Connector tab:** a foreground service runs
+- **Connector tab:** says whether Claude can reach the phone (Live, Connecting, Not live yet, Not answering, Paused,
+  or why it can't connect, with "Try again"). The notification and the Quick Settings tile read the same state.
+  Activity, fixed address, battery, pop-ups and logs are each their own page. A foreground service runs
   - an MCP server (Streamable HTTP, JSON responses, no server-sent stream) on `127.0.0.1:8765` only, and
   - `cloudflared`, built from Cloudflare's source for Android in CI and shipped inside the APK.
   The connector URL is `https://<tunnel>/mcp/<secret>`. The secret is 24 random bytes; anyone with the URL can call

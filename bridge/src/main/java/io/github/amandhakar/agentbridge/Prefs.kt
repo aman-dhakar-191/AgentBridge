@@ -29,6 +29,11 @@ class Prefs(context: Context) {
         get() = p.getString("tunnel_host", "") ?: ""
         set(v) = p.edit().putString("tunnel_host", v.trim().removePrefix("https://").trimEnd('/')).apply()
 
+    /** True from making a new URL secret until the new address is copied. */
+    var secretChanged: Boolean
+        get() = p.getBoolean("secret_changed", false)
+        set(v) { p.edit().putBoolean("secret_changed", v).apply() }
+
     var wantOn: Boolean
         get() = p.getBoolean("want_on", false)
         set(v) = p.edit().putBoolean("want_on", v).apply()

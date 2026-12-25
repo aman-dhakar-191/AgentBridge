@@ -11,15 +11,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.graphics.drawable.toBitmap
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.key
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -54,7 +50,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -72,15 +67,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.text.DateFormat
-import java.util.Date
 
 class MainActivity : ComponentActivity() {
     companion object {
@@ -119,24 +111,30 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun BridgeScreen(registry: Registry) {
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // The page opened from the Connector tab, or "" for the tab itself.
+    var page by rememberSaveable { mutableStateOf("") }
+    BackHandler(enabled = tab == 2 && page.isNotEmpty()) { page = "" }
     Scaffold(
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.Home, null) }, label = { Text("Apps") })
-                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Default.PlayArrow, null) }, label = { Text("Console") })
-                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Default.Share, null) }, label = { Text("Connector") })
+                NavigationBarItem(tab == 0, { tab = 0; page = "" }, { Icon(Icons.Default.Home, null) }, label = { Text("Apps") })
+                NavigationBarItem(tab == 1, { tab = 1; page = "" }, { Icon(Icons.Default.PlayArrow, null) }, label = { Text("Console") })
+                NavigationBarItem(tab == 2, { tab = 2; page = "" }, { Icon(Icons.Default.Share, null) }, label = { Text("Connector") })
             }
         },
     ) { pad ->
-        Column(
-            Modifier.fillMaxSize().padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            when (tab) {
-                0 -> AppsTab(registry)
-                1 -> ConsoleTab(registry)
-                else -> ConnectorTab()
+        // Each tab and page has its own scroll position, so none opens halfway down.
+        key(tab, page) {
+            Column(
+                Modifier.fillMaxSize().padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (tab) {
+                    0 -> AppsTab(registry)
+                    1 -> ConsoleTab(registry)
+                    else -> ConnectorTab(page) { page = it }
+                }
             }
         }
     }
@@ -370,296 +368,4 @@ private fun ConsoleTab(registry: Registry) {
         }
     }
     McpLog()
-}
-
-@Composable
-private fun ConnectorTab() {
-    val ctx = LocalContext.current
-    val prefs = remember { Prefs(ctx) }
-    val serverOn by BridgeState.serverOn.collectAsStateWithLifecycle()
-    val tunnel by BridgeState.tunnelStatus.collectAsStateWithLifecycle()
-    val base by BridgeState.publicBase.collectAsStateWithLifecycle()
-    val live by BridgeState.addressLive.collectAsStateWithLifecycle()
-    val down by BridgeState.addressDown.collectAsStateWithLifecycle()
-    val paused by BridgeState.paused.collectAsStateWithLifecycle()
-    val runEvents by RunLog.events.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { RunLog.load(ctx) } }
-    val calls by BridgeState.activity.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { ActivityLog.load(ctx) } }
-    val log by BridgeState.tunnelLog.collectAsStateWithLifecycle()
-    var on by remember { mutableStateOf(prefs.wantOn) }
-    var secretVersion by remember { mutableIntStateOf(0) }
-    var token by remember { mutableStateOf(prefs.tunnelToken) }
-    var host by remember { mutableStateOf(prefs.tunnelHost) }
-    var showLog by remember { mutableStateOf(false) }
-
-    Text("Connector for Claude", style = MaterialTheme.typography.titleLarge)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Connector on", Modifier.weight(1f))
-        Switch(checked = on, onCheckedChange = {
-            on = it
-            if (it) BridgeService.start(ctx) else BridgeService.stop(ctx)
-        })
-    }
-    ConnectorState(on, serverOn, paused, live, down, runEvents.firstOrNull())
-    Text("Local server: " + if (serverOn) "on (127.0.0.1:${BridgeService.PORT})" else "off", style = MaterialTheme.typography.bodySmall)
-    Text("Tunnel: $tunnel", style = MaterialTheme.typography.bodySmall)
-    if (runEvents.isNotEmpty()) RecentStops(runEvents)
-
-    val url = remember(base, secretVersion) { BridgeService.connectorUrl(ctx, base) }
-    if (url != null) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Connector URL", fontWeight = FontWeight.Medium)
-                Text(
-                    when {
-                        live -> "Live: Claude can reach it now."
-                        paused != null -> "Paused: Claude can't reach it until the connector resumes."
-                        down -> "Not answering right now: Claude gets an error until it comes back. Checking again every 30 s."
-                        else -> "Not live yet: Cloudflare hasn't published this address. Wait until it says live before adding it to Claude, or Claude may remember it as not found for a while."
-                    },
-                    color = if (live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                SelectionContainer { Text(url, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
-                Button(onClick = {
-                    ctx.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("Connector URL", url))
-                }) { Text("Copy") }
-                Text(
-                    "Keep it private: anyone with this URL can use the tools you allowed. " +
-                        if (prefs.tunnelToken.isEmpty()) "Without your own tunnel, the address changes each time the connector starts." else "",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-    }
-    Text("Add it to Claude", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "1. In Claude, open Settings, then Connectors.\n" +
-            "2. Choose Add custom connector, name it Agent Bridge and paste the URL.\n" +
-            "3. Ask Claude something like \"find my contact Ravi\".",
-    )
-    OutlinedButton(onClick = {
-        prefs.newSecret()
-        secretVersion++
-    }) { Text("Make a new URL secret") }
-
-    val pm = ctx.getSystemService(PowerManager::class.java)
-    if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
-        OutlinedButton(onClick = {
-            ctx.startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")),
-            )
-        }) { Text("Keep running with the screen off") }
-    }
-
-    HorizontalDivider()
-    PopupSettings(serverOn)
-
-    HorizontalDivider()
-    BatterySettings(prefs)
-
-    HorizontalDivider()
-    Text("Fixed address (optional)", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "With a free Cloudflare account and a domain on it: in Cloudflare's Zero Trust dashboard, create a tunnel, " +
-            "add a public hostname (for example phone.yourdomain.com) with service http://127.0.0.1:${BridgeService.PORT}, " +
-            "then paste the tunnel's token (or the whole install command) and the hostname here. The URL then stays the same.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    OutlinedTextField(
-        token, { token = it }, label = { Text("Tunnel token") }, singleLine = true,
-        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(host, { host = it }, label = { Text("Hostname, e.g. phone.example.com") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    Button(onClick = {
-        prefs.tunnelToken = token
-        prefs.tunnelHost = host
-        if (on) {
-            BridgeService.stop(ctx, "Restarted to use your new tunnel settings")
-            BridgeService.start(ctx)
-        }
-    }) { Text("Save") }
-
-    HorizontalDivider()
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Activity", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        if (calls.isNotEmpty()) TextButton(onClick = { ActivityLog.clear(ctx) }) { Text("Clear") }
-    }
-    Text(
-        "Every tool call an agent made through the connector: which tool, when and why. Kept on this phone.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    if (calls.isEmpty()) Text("None yet.")
-    val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
-    for (c in calls.take(50)) {
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("${c.tool} · ${c.outcome}", fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
-                if (c.reason.isNotEmpty()) Text("\u201c${c.reason}\u201d", style = MaterialTheme.typography.bodyMedium)
-                Text("${c.agentLabel} · ${fmt.format(Date(c.time))} · ${c.durationMs} ms", style = MaterialTheme.typography.bodySmall)
-                if (c.arguments.length > 2) Text(c.arguments, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-                if (c.message.isNotEmpty()) Text(c.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-    TextButton(onClick = { showLog = !showLog }) { Text(if (showLog) "Hide tunnel log" else "Show tunnel log") }
-    if (showLog) {
-        SelectionContainer {
-            Text(log.takeLast(60).joinToString("\n"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-/** One plain line on what the connector is doing now, and why when it isn't running. */
-@Composable
-private fun ConnectorState(on: Boolean, serverOn: Boolean, paused: String?, live: Boolean, down: Boolean, last: RunLog.Event?) {
-    val why = last?.let { "${it.what} at ${RunLog.time(it.at)}: ${it.why}" }
-    val (text, bad) = when {
-        !on -> (if (last?.what == "Stopped") "Off. $why" else "Off.") to false
-        !serverOn -> ("Starting…" + (last?.takeIf { it.what == "Stopped" }?.let { " It had stopped at ${RunLog.time(it.at)}: ${it.why}." } ?: "")) to true
-        paused != null -> (if (last?.what == "Paused") why!! else "Paused ($paused).") to true
-        live -> "Running. Claude can reach your apps." to false
-        down -> "Running, but the address isn't answering right now." to true
-        else -> "Running. Waiting for the address to go live." to false
-    }.let { (t, b) ->
-        // While running again, still say why it last stopped, so a stop overnight is visible the next morning.
-        val lastStop = last?.takeIf { on && serverOn && paused == null && it.what == "Stopped" }
-        (if (lastStop != null) "$t Last stopped at ${RunLog.time(lastStop.at)}: ${lastStop.why}." else t) to b
-    }
-    Card(Modifier.fillMaxWidth()) {
-        Text(
-            text,
-            Modifier.padding(12.dp),
-            color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
-/** The latest stops, pauses and resumes, with when and why, so a stop overnight can be traced the next day. */
-@Composable
-private fun RecentStops(events: List<RunLog.Event>) {
-    var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = !open }) {
-        Text(if (open) "Hide recent stops and pauses" else "Recent stops and pauses (${events.size})")
-    }
-    androidx.compose.animation.AnimatedVisibility(open) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (e in events) {
-                Text("${RunLog.time(e.at)}  ${e.what}: ${e.why}", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun BatterySettings(prefs: Prefs) {
-    val paused by BridgeState.paused.collectAsStateWithLifecycle()
-    var screenMin by remember { mutableIntStateOf(prefs.pauseAfterScreenOffMin) }
-    var batteryPct by remember { mutableIntStateOf(prefs.pauseBelowBatteryPct) }
-    var awake by remember { mutableStateOf(prefs.keepAwakeAlways) }
-    Text("Battery", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "While paused, Claude can't reach your apps. Agent Bridge keeps the phone awake only while it answers a request." +
-            (paused?.let { " Paused now ($it)." } ?: ""),
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Choice(
-        "Pause after the screen is off for",
-        listOf(0 to "Never", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 120 to "2 hours"),
-        screenMin,
-    ) { screenMin = it; prefs.pauseAfterScreenOffMin = it }
-    Choice(
-        "Pause when battery is at or below",
-        listOf(0 to "Never", 10 to "10%", 15 to "15%", 20 to "20%", 30 to "30%"),
-        batteryPct,
-    ) { batteryPct = it; prefs.pauseBelowBatteryPct = it }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Keep phone awake while on")
-            Text("Uses more battery. Only if requests stop reaching the phone while it sleeps.", style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = awake, onCheckedChange = { awake = it; prefs.keepAwakeAlways = it })
-    }
-    Text("Tip: add the Agent Bridge tile in Quick Settings to turn it on or off with one tap.", style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
-private fun Choice(label: String, options: List<Pair<Int, String>>, value: Int, onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Column {
-            OutlinedButton(onClick = { open = true }) { Text(options.firstOrNull { it.first == value }?.second ?: "$value") }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                for ((v, name) in options) {
-                    DropdownMenuItem(text = { Text(name) }, onClick = { open = false; onPick(v) })
-                }
-            }
-        }
-    }
-}
-
-/**
- * Whether agent actions can pop up, with the three phone settings that can stop them (all notifications, the
- * Agent actions category's pop-up, Live Updates) and a test. HyperOS can keep pop-ups off for a new category.
- */
-@Composable
-private fun PopupSettings(serverOn: Boolean) {
-    val ctx = LocalContext.current
-    val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
-    var check by remember { mutableIntStateOf(0) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) check++ }
-        lifecycle.lifecycle.addObserver(o)
-        onDispose { lifecycle.lifecycle.removeObserver(o) }
-    }
-    val allowed = remember(check) { nm.areNotificationsEnabled() }
-    val popUp = remember(check) {
-        (nm.getNotificationChannel(BridgeService.ACTIONS_CHANNEL)?.importance ?: 0) >= android.app.NotificationManager.IMPORTANCE_HIGH
-    }
-    val live = remember(check) { if (Build.VERSION.SDK_INT >= 36) nm.canPostPromotedNotifications() else null }
-    Text("Agent action pop-ups", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "Notifications: ${if (allowed) "on" else "off"}\n" +
-            "Agent actions pop-up: ${if (popUp) "on" else "off"}\n" +
-            "Live Updates: ${when (live) { null -> "needs Android 16"; true -> "on"; false -> "off" }}",
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    Text(
-        "If an action doesn't pop up, open Agent actions and turn on Floating notifications (HyperOS) or Pop on screen. " +
-            "For the status bar chip and island, also turn on Live notifications.",
-        style = MaterialTheme.typography.bodySmall,
-    )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = {
-            val channel = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                .putExtra(Settings.EXTRA_CHANNEL_ID, BridgeService.ACTIONS_CHANNEL)
-            try { ctx.startActivity(channel) } catch (_: Exception) {
-                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-            }
-        }) { Text("Agent actions") }
-        OutlinedButton(onClick = {
-            val promoted = Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS").putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-            try { ctx.startActivity(promoted) } catch (_: Exception) {
-                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-            }
-        }) { Text("Live notifications") }
-    }
-    val testContext = androidx.compose.ui.platform.LocalContext.current
-    Button(onClick = {
-        LiveActivity.test((testContext.applicationContext as BridgeApp).registry)
-        android.widget.Toast.makeText(testContext, "Starting in 8 s. Switch to another app now to watch 3 test actions.", android.widget.Toast.LENGTH_LONG).show()
-    }, enabled = serverOn) {
-        Text(if (serverOn) "Test pop-up" else "Turn the connector on to test")
-    }
-    OutlinedButton(onClick = {
-        PopupProbe.run(testContext)
-        android.widget.Toast.makeText(testContext, "Starting in 8 s. Switch to another app now.", android.widget.Toast.LENGTH_LONG).show()
-    }) { Text("Test like Island Lab") }
-    Text("Test pop-up waits 8 s, then runs 3 sample actions 5 s apart, so you can go to another app or lock the screen to see them. Test like Island Lab runs a copy of Island Lab test I straight from this app.", style = MaterialTheme.typography.bodySmall)
 }

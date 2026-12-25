@@ -25,6 +25,7 @@ class Tunnel(private val context: Context, private val port: Int) {
         val bin = binary()
         if (!bin.exists()) {
             BridgeState.tunnelStatus.value = "Not in this build. The console still works; install a release build for the connector."
+            BridgeState.problem.value = "This build has no tunnel. Install a release build to connect."
             return
         }
         running = true
@@ -43,6 +44,7 @@ class Tunnel(private val context: Context, private val port: Int) {
         BridgeState.addressDown.value = false
         BridgeState.publicBase.value = null
         BridgeState.tunnelStatus.value = "Off"
+        BridgeState.problem.value = null
     }
 
     private fun loop(bin: File, token: String, host: String) {
@@ -58,6 +60,8 @@ class Tunnel(private val context: Context, private val port: Int) {
             if (named) cmd += "run" else cmd += listOf("--url", "http://127.0.0.1:$port")
             val started = System.currentTimeMillis()
             var checking = false
+            var refused: String? = null
+            watchRegistration(gen)
             try {
                 val pb = ProcessBuilder(cmd).redirectErrorStream(true)
                 pb.environment()["HOME"] = context.filesDir.absolutePath
@@ -78,8 +82,14 @@ class Tunnel(private val context: Context, private val port: Int) {
                         // Console, because they are what a "Bad Gateway" from Claude's side looks like here.
                         if (line.contains(" ERR ")) BridgeState.logMcp("Tunnel: " + line.substringAfter(" ERR ").take(200))
                         if (!named) quickUrl.find(line)?.let { BridgeState.publicBase.value = it.value }
+                        if (named && tokenRefused(line)) {
+                            refused = BAD_TOKEN
+                            BridgeState.problem.value = BAD_TOKEN
+                        }
                         if (line.contains("Registered tunnel connection")) {
                             backoff = 2_000L
+                            registered = gen
+                            if (generation == gen && running) BridgeState.problem.value = null
                             if (!checking) {
                                 checking = true
                                 BridgeState.tunnelStatus.value = "Registered, checking the public address…"
@@ -101,10 +111,23 @@ class Tunnel(private val context: Context, private val port: Int) {
             BridgeState.addressDown.value = false
             BridgeState.publicBase.value = null
             BridgeState.tunnelStatus.value = "Disconnected, retrying…"
+            BridgeState.problem.value = refused ?: CANT_CONNECT
             if (System.currentTimeMillis() - started > 60_000) backoff = 2_000L
             try { Thread.sleep(backoff) } catch (_: InterruptedException) { break }
             backoff = (backoff * 2).coerceAtMost(60_000L)
         }
+    }
+
+    /** The latest run that reached Cloudflare. */
+    @Volatile private var registered = -1
+
+    /** Says so when a run hasn't reached Cloudflare after [REGISTER_MS], instead of "connecting" for ever. */
+    private fun watchRegistration(gen: Int) {
+        Thread({
+            if (sleep(REGISTER_MS) && running && generation == gen && registered != gen && BridgeState.problem.value == null) {
+                BridgeState.problem.value = CANT_CONNECT
+            }
+        }, "bridge-register").apply { isDaemon = true; start() }
     }
 
     /**
@@ -187,6 +210,13 @@ class Tunnel(private val context: Context, private val port: Int) {
 
     companion object {
         const val GIVE_UP_MS = 30L * 60 * 1000
+        private const val REGISTER_MS = 45_000L
+        const val CANT_CONNECT = "Can't connect to Cloudflare. It keeps retrying."
+        const val BAD_TOKEN = "Cloudflare didn't accept the tunnel token. Check it under Fixed address."
+
+        /** True for the lines cloudflared prints when a named tunnel's token is wrong or its tunnel is gone. */
+        fun tokenRefused(line: String): Boolean =
+            "token is not valid" in line || "Invalid tunnel secret" in line || "Unauthorized: Tunnel not found" in line
     }
 
     private fun phoneDns(): List<String> = try {

@@ -14,6 +14,7 @@ class BridgeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         registry = Registry(this)
+        BridgeState.wantOn.value = Prefs(this).wantOn
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(BridgeService.CHANNEL, "Connector", NotificationManager.IMPORTANCE_LOW).apply {
