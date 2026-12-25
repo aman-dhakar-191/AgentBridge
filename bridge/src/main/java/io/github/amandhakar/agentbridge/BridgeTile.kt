@@ -53,15 +53,10 @@ class BridgeTile : TileService() {
     private fun draw() {
         val tile = qsTile ?: return
         val on = Prefs(this).wantOn
-        val paused = BridgeState.paused.value
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Agent Bridge"
         if (Build.VERSION.SDK_INT >= 29) {
-            tile.subtitle = when {
-                !on -> "Off"
-                paused != null -> "Paused"
-                else -> "On"
-            }
+            tile.subtitle = if (on) Connection.now(this).short else "Off"
         }
         tile.updateTile()
     }

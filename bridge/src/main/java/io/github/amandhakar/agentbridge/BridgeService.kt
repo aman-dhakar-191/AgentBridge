@@ -1,6 +1,10 @@
 package io.github.amandhakar.agentbridge
 
 import android.app.NotificationManager
+import android.net.ConnectivityManager
+import android.net.Network
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,6 +55,7 @@ class BridgeService : Service() {
         /** The one live notification for agent actions, shown while an agent is acting and updated in place. */
         private const val LIVE_ID = 2
         private const val ACTION_STOP = "stop"
+        private const val ACTION_RETRY = "retry"
         private const val KEEP_ALIVE_MS = 20_000L
 
         /** Longest a single agent request may keep the phone awake. */
@@ -58,6 +63,7 @@ class BridgeService : Service() {
 
         fun start(ctx: Context) {
             Prefs(ctx).wantOn = true
+            BridgeState.wantOn.value = true
             ctx.startForegroundService(Intent(ctx, BridgeService::class.java))
             BridgeTile.refresh(ctx)
         }
@@ -65,8 +71,16 @@ class BridgeService : Service() {
         fun stop(ctx: Context, why: String = "You turned it off") {
             RunLog.stopWhy = why
             Prefs(ctx).wantOn = false
+            BridgeState.wantOn.value = false
             ctx.stopService(Intent(ctx, BridgeService::class.java))
             BridgeTile.refresh(ctx)
+        }
+
+        /** Starts the tunnel again, for "Try again". */
+        fun retry(ctx: Context) {
+            Prefs(ctx).wantOn = true
+            BridgeState.wantOn.value = true
+            ctx.startForegroundService(Intent(ctx, BridgeService::class.java).setAction(ACTION_RETRY))
         }
 
         /** The full connector URL to paste into Claude, or null until the tunnel has an address. */
@@ -94,6 +108,7 @@ class BridgeService : Service() {
         if (intent?.action == ACTION_STOP) {
             RunLog.stopWhy = "You tapped Stop in the notification"
             Prefs(this).wantOn = false
+            BridgeState.wantOn.value = false
             stopSelf()
             return START_NOT_STICKY
         }
@@ -103,7 +118,10 @@ class BridgeService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, n)
         }
+        BridgeState.wantOn.value = Prefs(this).wantOn
+        if (intent?.action == ACTION_RETRY) restartTunnel()
         startAll()
+        watchNetwork()
         watchActivity()
         watchPower()
         return START_STICKY
@@ -128,8 +146,10 @@ class BridgeService : Service() {
                 s.start()
                 server = s
                 BridgeState.serverOn.value = true
+                BridgeState.problem.value = null
             } catch (e: Exception) {
                 BridgeState.tunnelStatus.value = "Couldn't start the local server: ${e.message}"
+                BridgeState.problem.value = "The server on this phone didn't start. Another app may be using its port."
                 RunLog.record(this, "Couldn't start", "the local server didn't start (${e.message})")
                 return
             }
@@ -139,6 +159,28 @@ class BridgeService : Service() {
             if (BridgeState.paused.value == null) startTunnel()
         }
         applyKeepAwake()
+    }
+
+    /** Drops the tunnel so [startAll] makes a new one. A paused connector stays paused. */
+    private fun restartTunnel() {
+        BridgeState.problem.value = null
+        tunnel?.stop()
+        tunnel = null
+    }
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** Tracks whether the phone has a network, so nothing says "Live" without one. */
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val cm = getSystemService(ConnectivityManager::class.java)
+        BridgeState.online.value = cm.activeNetwork != null
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { BridgeState.online.value = true }
+            override fun onLost(network: Network) { BridgeState.online.value = false }
+        }
+        cm.registerDefaultNetworkCallback(callback)
+        networkCallback = callback
     }
 
     private fun startTunnel() {
@@ -360,6 +402,16 @@ class BridgeService : Service() {
                 LiveActivity.count.collect { nm.notify(NOTIFICATION_ID, notification()) }
             }
             launch {
+                // The notification and the tile follow the connection, not just the switch.
+                combine(
+                    BridgeState.serverOn, BridgeState.paused, BridgeState.online, BridgeState.problem,
+                    BridgeState.publicBase, BridgeState.addressLive, BridgeState.addressDown,
+                ) { _ -> Connection.now(this@BridgeService) }.distinctUntilChanged().collect {
+                    nm.notify(NOTIFICATION_ID, notification())
+                    BridgeTile.refresh(this@BridgeService)
+                }
+            }
+            launch {
                 // Most read calls end in well under a second, and a StateFlow keeps only its newest value, so the
                 // "running" state of a quick call was often never seen and its result was posted without an alert:
                 // nothing popped up. So alert on every action not shown yet, whatever state it arrives in, and keep
@@ -405,17 +457,23 @@ class BridgeService : Service() {
     /** The bridge's own notification: a silent, collapsed one-liner in the quiet channel, never promoted. */
     private fun notification(): Notification {
         val n = LiveActivity.count.value
-        val paused = BridgeState.paused.value
+        val c = Connection.now(this)
+        val title = when (c.phase) {
+            Connection.Phase.LIVE -> "Agent Bridge is live"
+            Connection.Phase.PAUSED -> "Agent Bridge is paused"
+            Connection.Phase.PROBLEM, Connection.Phase.NOT_ANSWERING -> "Claude can't reach this phone"
+            else -> "Agent Bridge is connecting"
+        }
         val text = when {
-            paused == "screen off" -> "Paused while the screen is off. Unlock to resume."
-            paused != null -> "Paused on low battery. Charge to resume."
+            c.phase != Connection.Phase.LIVE -> c.detail
             n == 0 -> "Waiting for your AI agent."
             else -> "$n agent ${if (n == 1) "action" else "actions"} so far."
         }
-        return NotificationCompat.Builder(this, CHANNEL)
+        val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Agent Bridge is on")
+            .setContentTitle(title)
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(openIntent())
             .setOngoing(true)
             .setSilent(true)
@@ -423,9 +481,13 @@ class BridgeService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setGroup(CONNECTOR_GROUP)
-            .addAction(0, "Turn off", stopIntent())
-            .build()
+        if (c.canRetry) b.addAction(0, "Try again", retryIntent())
+        return b.addAction(0, "Turn off", stopIntent()).build()
     }
+
+    private fun retryIntent(): PendingIntent = PendingIntent.getForegroundService(
+        this, 3, Intent(this, BridgeService::class.java).setAction(ACTION_RETRY), PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /**
      * The live notification for one action: app and action only, never arguments or results. It shows the tool app's
@@ -555,8 +617,12 @@ class BridgeService : Service() {
         getSystemService(NotificationManager::class.java).cancel(LIVE_ID)
         watching = null
         LiveActivity.reset()
+        networkCallback?.let { try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } catch (_: Exception) {} }
+        networkCallback = null
         tunnel?.stop()
         tunnel = null
+        BridgeState.problem.value = null
+        BridgeState.online.value = true
         server?.stop()
         server = null
         BridgeState.serverOn.value = false

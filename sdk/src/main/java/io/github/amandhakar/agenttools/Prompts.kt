@@ -20,13 +20,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * The receiver is not exported: only a tap on the notification's buttons reaches it.
  */
 internal object Prompts {
-    enum class Answer { YES, NO, NO_ANSWER, CANT_ASK }
+    enum class Answer { YES, NO, NO_ANSWER, DISMISSED, CANT_ASK }
 
     private const val CHANNEL = "agent_tools_prompts"
+    private const val MISSED_CHANNEL = "agent_tools_missed"
     private const val TIMEOUT_MS = 120_000L
     private const val ACCESS_ID_BASE = 0x5A6F0000
     private val ids = AtomicInteger(0x5A6E0000)
-    private val pending = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
+    private val pending = ConcurrentHashMap<Int, CompletableDeferred<Answer>>()
 
     // When each caller's access question was last shown, so calls close together don't post it again.
     private val accessShown = ConcurrentHashMap<String, Long>()
@@ -96,10 +97,11 @@ internal object Prompts {
         accessShown.remove(key)
     }
 
-    suspend fun confirm(ctx: Context, caller: Caller, appName: String, what: String): Answer = ask(
+    suspend fun confirm(ctx: Context, caller: Caller, appName: String, what: String, reason: String): Answer = ask(
         ctx,
         title = "$appName: ${caller.label} asks to",
-        text = what,
+        what = what,
+        why = if (reason.isBlank()) "No reason given." else "Why: $reason",
         yes = "Do it",
         no = "Cancel",
     )
@@ -120,24 +122,31 @@ internal object Prompts {
         return nm
     }
 
-    private suspend fun ask(ctx: Context, title: String, text: String, yes: String, no: String): Answer {
+    private suspend fun ask(ctx: Context, title: String, what: String, why: String, yes: String, no: String): Answer {
         if (!canNotify(ctx)) return Answer.CANT_ASK
         val nm = ensureChannel(ctx)
         val id = ids.incrementAndGet()
-        val deferred = CompletableDeferred<Boolean>()
+        val deferred = CompletableDeferred<Answer>()
         pending[id] = deferred
         val notification = NotificationCompat.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.agent_tools_ic)
             .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentText(what)
+            .setSubText(why)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$what\n\n$why"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setAutoCancel(true)
-            .setTimeoutAfter(TIMEOUT_MS)
+            // Counts down, so it is clear the question doesn't wait for ever.
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setWhen(System.currentTimeMillis() + TIMEOUT_MS)
+            .setShowWhen(true)
+            // A little past our own timeout, so Android removing it is never mistaken for a swipe.
+            .setTimeoutAfter(TIMEOUT_MS + 5_000)
             .addAction(0, no, answerIntent(ctx, id, false))
             .addAction(0, yes, answerIntent(ctx, id, true))
-            .setDeleteIntent(answerIntent(ctx, id, false))
+            .setDeleteIntent(swipeIntent(ctx, id))
             .build()
         try {
             nm.notify(id, notification)
@@ -148,11 +157,30 @@ internal object Prompts {
         val result = withTimeoutOrNull(TIMEOUT_MS) { deferred.await() }
         pending.remove(id)
         nm.cancel(id)
-        return when (result) {
-            true -> Answer.YES
-            false -> Answer.NO
-            null -> Answer.NO_ANSWER
+        if (result == null) tellMissed(ctx, id, what, why)
+        return result ?: Answer.NO_ANSWER
+    }
+
+    /** A quiet note after a question nobody answered, so it doesn't just vanish. */
+    private fun tellMissed(ctx: Context, id: Int, what: String, why: String) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(MISSED_CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(MISSED_CHANNEL, "Missed agent requests", NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Says when a question from an AI agent timed out"
+                },
+            )
         }
+        val text = "Nothing was done. Ask your agent again if you still want it.\n\n$what\n$why"
+        val note = NotificationCompat.Builder(ctx, MISSED_CHANNEL)
+            .setSmallIcon(R.drawable.agent_tools_ic)
+            .setContentTitle("You missed an agent's question")
+            .setContentText(what)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setAutoCancel(true)
+            .build()
+        try { nm.notify(id, note) } catch (_: SecurityException) {}
     }
 
     private fun answerIntent(ctx: Context, id: Int, yes: Boolean): PendingIntent = PendingIntent.getBroadcast(
@@ -162,8 +190,20 @@ internal object Prompts {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /** Swiped away: not a "Cancel", just no answer. */
+    private fun swipeIntent(ctx: Context, id: Int): PendingIntent = PendingIntent.getBroadcast(
+        ctx,
+        id,
+        Intent(ctx, PromptReceiver::class.java).setAction("agent_tools.SWIPED.$id").putExtra("id", id).putExtra("swiped", true),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
     fun answer(id: Int, yes: Boolean) {
-        pending.remove(id)?.complete(yes)
+        pending.remove(id)?.complete(if (yes) Answer.YES else Answer.NO)
+    }
+
+    fun swiped(id: Int) {
+        pending.remove(id)?.complete(Answer.DISMISSED)
     }
 }
 
@@ -171,6 +211,7 @@ class PromptReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra("id", 0)
         intent.getStringExtra("dismissed")?.let { Prompts.forgetShown(it); return }
+        if (intent.getBooleanExtra("swiped", false)) { Prompts.swiped(id); return }
         if (intent.getBooleanExtra("access", false)) {
             val caller = Caller(
                 packageName = intent.getStringExtra("package") ?: return,

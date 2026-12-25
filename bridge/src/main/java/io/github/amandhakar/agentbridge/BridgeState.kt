@@ -6,6 +6,12 @@ import kotlinx.coroutines.flow.update
 /** What the connector is doing right now, for the screen and the notification. */
 object BridgeState {
     val serverOn = MutableStateFlow(false)
+    /** Whether the user wants the connector on: [Prefs.wantOn], here so screens follow it as it changes. */
+    val wantOn = MutableStateFlow(false)
+    /** False while the phone has no network at all. */
+    val online = MutableStateFlow(true)
+    /** Why the connector can't connect, in words for the user, or null while nothing is known to be wrong. */
+    val problem = MutableStateFlow<String?>(null)
     val tunnelStatus = MutableStateFlow("Off")
     val publicBase = MutableStateFlow<String?>(null)
     /** True once the public address resolves in public DNS and answers /health (see [AddressCheck]). */
