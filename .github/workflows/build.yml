@@ -85,8 +85,8 @@ jobs:
         run: scripts/build-tinyasr.sh
       - name: Unit tests
         run: ./gradlew --no-daemon :agent:testDebugUnitTest
-      - name: Build the debug APK
-        run: ./gradlew --no-daemon :agent:assembleDebug
+      - name: Build the debug and release APKs
+        run: ./gradlew --no-daemon :agent:assembleDebug :agent:assembleRelease
       - name: Check TinyASR is in the APK
         run: unzip -l agent/build/outputs/apk/debug/agent-debug.apk | grep lib/arm64-v8a/libtinyasr_jni.so
       - uses: actions/upload-artifact@v4

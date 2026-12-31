@@ -4,7 +4,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The agent app. For now it is one test screen for offline voice input; it isn't released anywhere yet.
+// CI passes these from the git tag (agent-v1.2.3 -> 1.2.3, versionCode = major*1000000 + minor*1000 + patch).
+val appVersionName = (findProperty("versionName") as String?) ?: "0.1.0"
+val appVersionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
+
+// The agent app. For now it is one test screen for offline voice input, released as a pre-release of its own.
 // scripts/build-tinyasr.sh must have built src/main/jniLibs before the APK can turn speech into text.
 android {
     namespace = "io.github.amandhakar.agentapp"
@@ -15,9 +19,35 @@ android {
         applicationId = "io.github.amandhakar.agentapp"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         ndk { abiFilters += "arm64-v8a" }
+    }
+
+    // Signed like Agent Bridge: CI sets KEYSTORE_FILE (+ password/alias) from repository secrets, and without them
+    // the build falls back to the experimental keystore committed in keystore/.
+    signingConfigs {
+        val envKeystore = System.getenv("KEYSTORE_FILE")
+        create("release") {
+            if (envKeystore != null) {
+                storeFile = file(envKeystore)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            } else {
+                storeFile = rootProject.file("keystore/experimental.jks")
+                storePassword = "experimental"
+                keyAlias = "experimental"
+                keyPassword = "experimental"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     buildFeatures { compose = true }

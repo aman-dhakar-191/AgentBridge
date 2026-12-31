@@ -1,0 +1,97 @@
+name: Release agent app
+
+# The agent app is released apart from Agent Bridge, two ways:
+#   1. Push a tag:  git tag agent-v0.1.0 && git push origin agent-v0.1.0
+#   2. Actions -> Release agent app -> Run workflow (on main), pick patch / minor / major.
+# Always a pre-release: this repository's latest release is Agent Bridge, for the private app store and SDK users.
+on:
+  push:
+    tags: ['agent-v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Which part of the version to increase"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      notes:
+        description: "Optional: what changed"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-agent
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Work out the version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/agent-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#agent-v}"
+            IFS=. read -r MA MI PA <<<"$VERSION"
+            CODE=$((MA * 1000000 + MI * 1000 + PA))
+          else
+            read -r VERSION CODE <<<"$(scripts/next-version.sh "$BUMP" agent-v)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Releasing agent-v$VERSION (versionCode $CODE)"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build TinyASR for Android
+        run: scripts/build-tinyasr.sh
+
+      - name: Unit tests
+        run: ./gradlew --no-daemon :agent:testDebugUnitTest
+
+      - name: Build signed APK
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            echo "Signing with the repository secrets"
+          else
+            echo "::warning::No signing secrets set: using the committed experimental key (see README)."
+          fi
+          ./gradlew --no-daemon :agent:assembleRelease \
+            -PversionName="${{ steps.version.outputs.version }}" \
+            -PversionCode="${{ steps.version.outputs.code }}"
+          rm -f "$RUNNER_TEMP/release.jks"
+          mkdir -p dist
+          cp agent/build/outputs/apk/release/agent-release.apk "dist/agent-app-${{ steps.version.outputs.version }}.apk"
+          unzip -l dist/*.apk | grep lib/arm64-v8a/libtinyasr_jni.so
+
+      - name: Publish GitHub pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: agent-v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Agent voice test ${{ steps.version.outputs.version }}
+          body: ${{ inputs.notes || 'Test build of the agent app. It has one screen, offline voice input in Hindi/Hinglish or English. The voice model is downloaded on first use.' }}
+          prerelease: true
+          make_latest: false
+          generate_release_notes: false
+          files: dist/*.apk
+          fail_on_unmatched_files: true
