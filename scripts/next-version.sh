@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Prints the next version after the highest vX.Y.Z tag, bumped by $1 (patch, minor or major),
-# as "<version> <versionCode>". With no tags yet, it starts from 0.0.0.
+# as "<version> <versionCode>". With no tags yet, it starts from 0.0.0. $2 is the tag prefix (default "v";
+# the agent app uses "agent-v", so its versions are counted apart from Agent Bridge's).
 # versionCode = major * 1000000 + minor * 1000 + patch, so it always grows with the version
 # (minor and patch must stay below 1000).
 set -euo pipefail
 
 bump="${1:?usage: next-version.sh patch|minor|major}"
-latest="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
-  | sed 's/^v//' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
+prefix="${2:-v}"
+latest="$(git tag --list "${prefix}[0-9]*.[0-9]*.[0-9]*" | { grep -E "^${prefix}[0-9]+\.[0-9]+\.[0-9]+$" || true; } \
+  | sed "s/^${prefix}//" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)"
 IFS=. read -r major minor patch <<<"${latest:-0.0.0}"
 
 case "$bump" in

@@ -62,3 +62,35 @@ jobs:
           name: agent-bridge-debug-apk
           path: bridge/build/outputs/apk/debug/*.apk
           retention-days: 14
+
+  # The agent app (test builds only; nothing here releases it).
+  agent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Cache TinyASR
+        id: asr-cache
+        uses: actions/cache@v4
+        with:
+          path: agent/src/main/jniLibs/arm64-v8a/libtinyasr_jni.so
+          key: tinyasr-android-arm64-${{ hashFiles('scripts/build-tinyasr.sh', 'agent/src/main/c/*') }}
+      - name: Build TinyASR for Android
+        if: steps.asr-cache.outputs.cache-hit != 'true'
+        run: scripts/build-tinyasr.sh
+      - name: Unit tests
+        run: ./gradlew --no-daemon :agent:testDebugUnitTest
+      - name: Build the debug and release APKs
+        run: ./gradlew --no-daemon :agent:assembleDebug :agent:assembleRelease
+      - name: Check TinyASR is in the APK
+        run: unzip -l agent/build/outputs/apk/debug/agent-debug.apk | grep lib/arm64-v8a/libtinyasr_jni.so
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-voice-test-apk
+          path: agent/build/outputs/apk/debug/*.apk
+          retention-days: 14

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "AgentBridge"
-include(":sdk", ":bridge")
+include(":sdk", ":bridge", ":agent")

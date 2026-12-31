@@ -15,3 +15,5 @@ __pycache__/
 # The experimental pre-release signing key is committed on purpose (see README)
 !keystore/experimental.jks
 bridge/src/main/jniLibs/
+# Built by scripts/build-tinyasr.sh
+agent/src/main/jniLibs/
