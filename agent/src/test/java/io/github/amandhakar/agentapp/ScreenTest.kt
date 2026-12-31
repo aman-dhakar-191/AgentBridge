@@ -60,6 +60,12 @@ class ScreenTest {
         live.text("Call the plumber about the tap")
         live.finish()
         compose.onNodeWithText("Recordings").performScrollTo().performClick()
+        compose.waitForIdle()
+        val voice = androidx.lifecycle.ViewModelProvider(compose.activity)[VoiceViewModel::class.java]
+        println("ACT " + compose.activity.filesDir + " APP " + compose.activity.application.filesDir)
+        println("MINE " + Recordings(File(compose.activity.filesDir, "recordings")).all().size)
+        println("VM state " + voice.saved.size + " read " + voice.recordings.all().size + " stage " + voice.stage)
+        println("FILES " + File(compose.activity.filesDir, "recordings").list()?.toList())
         compose.onNodeWithText("Today").assertExists()
         compose.onNodeWithText("0:02 · English").assertExists()
         compose.onNodeWithText("Call the plumber about the tap").performClick()
