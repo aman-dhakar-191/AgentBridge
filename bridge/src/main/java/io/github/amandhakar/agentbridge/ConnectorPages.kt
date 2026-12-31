@@ -254,6 +254,9 @@ fun PopupsPage(back: () -> Unit) {
         (nm.getNotificationChannel(BridgeService.ACTIONS_CHANNEL)?.importance ?: 0) >= NotificationManager.IMPORTANCE_HIGH
     }
     val live = remember(check) { if (Build.VERSION.SDK_INT >= 36) nm.canPostPromotedNotifications() else null }
+    val alerts = remember(check) {
+        (nm.getNotificationChannel(Alerts.CHANNEL)?.importance ?: 0) >= NotificationManager.IMPORTANCE_HIGH
+    }
     fun appSettings() = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
     fun go(intent: Intent) {
         try { ctx.startActivity(intent) } catch (_: Exception) { ctx.startActivity(appSettings()) }
@@ -271,13 +274,22 @@ fun PopupsPage(back: () -> Unit) {
                 )
             }
             HorizontalDivider()
+            NavRow("Pause and stop alerts", if (alerts) "On" else "Off") {
+                go(
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, Alerts.CHANNEL),
+                )
+            }
+            HorizontalDivider()
             NavRow("Live Updates", when (live) { null -> "Needs Android 16"; true -> "On"; false -> "Off" }) {
                 go(Intent("android.settings.MANAGE_APP_PROMOTED_NOTIFICATIONS").putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
             }
         }
         Text(
             "If an action doesn't pop up, open Agent actions pop-up and turn on Floating notifications (HyperOS) or " +
-                "Pop on screen. For the status bar chip and island, also turn on Live Updates.",
+                "Pop on screen. For the status bar chip and island, also turn on Live Updates. Pause and stop alerts " +
+                "(low battery, or the phone closed Agent Bridge) have the same pop-up switch.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Button(
