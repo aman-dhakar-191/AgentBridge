@@ -73,6 +73,7 @@ class BridgeService : Service() {
             RunLog.stopWhy = why
             Prefs(ctx).wantOn = false
             BridgeState.wantOn.value = false
+            Alerts.clearAll(ctx)
             ctx.stopService(Intent(ctx, BridgeService::class.java))
             BridgeTile.refresh(ctx)
         }
@@ -100,6 +101,10 @@ class BridgeService : Service() {
     }
     private var screenOffSince: Long? = null
     private var batteryLow = false
+    /** False until the battery has been looked at, so a start never clears the low-battery alert by guessing. */
+    private var batteryRead = false
+    /** A stop nobody asked for, kept until the connector runs again and the user can be told. */
+    private var pendingStop: RunLog.UnexpectedStop? = null
     private var screenTimer: Job? = null
     private var powerReceiver: BroadcastReceiver? = null
 
@@ -110,6 +115,7 @@ class BridgeService : Service() {
             RunLog.stopWhy = "You tapped Stop in the notification"
             Prefs(this).wantOn = false
             BridgeState.wantOn.value = false
+            Alerts.clearAll(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -130,7 +136,7 @@ class BridgeService : Service() {
 
     private fun startAll() {
         if (server == null) {
-            RunLog.noteStart(this)
+            RunLog.noteStart(this)?.let { pendingStop = it }
             val registry = (application as BridgeApp).registry
             val handler = McpHandler(
                 registry,
@@ -151,6 +157,8 @@ class BridgeService : Service() {
                 server = s
                 BridgeState.serverOn.value = true
                 BridgeState.problem.value = null
+                pendingStop?.let { Alerts.stopped(this, it) }
+                pendingStop = null
             } catch (e: Exception) {
                 BridgeState.tunnelStatus.value = "Couldn't start the local server: ${e.message}"
                 BridgeState.problem.value = "The server on this phone didn't start. Another app may be using its port."
@@ -248,6 +256,7 @@ class BridgeService : Service() {
                             batteryLow -> pct <= limit + 5
                             else -> pct <= limit
                         }
+                        batteryRead = true
                         evaluatePause()
                     }
                 }
@@ -305,6 +314,8 @@ class BridgeService : Service() {
             screenLong -> "screen off"
             else -> null
         }
+        // Before the check below: after a restart, an alert from the last run may no longer apply.
+        if (batteryRead) Alerts.lowBattery(this, why == "low battery")
         if (why == BridgeState.paused.value) return
         val was = BridgeState.paused.value
         BridgeState.paused.value = why
@@ -629,8 +640,9 @@ class BridgeService : Service() {
         if (ms < 1000) "under a second" else String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
 
     override fun onDestroy() {
-        RunLog.noteCleanStop(this, "Stopped", RunLog.stopWhy ?: "Android stopped the connector's service")
+        RunLog.noteCleanStop(this, "Stopped", RunLog.stopWhy)
         RunLog.stopWhy = null
+        Alerts.lowBattery(this, false)
         powerReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         powerReceiver = null
         BridgeState.paused.value = null

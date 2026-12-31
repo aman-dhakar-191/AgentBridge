@@ -30,5 +30,6 @@ class BridgeApp : Application() {
             },
         )
         AskClaude.createChannel(this)
+        Alerts.createChannel(this)
     }
 }
