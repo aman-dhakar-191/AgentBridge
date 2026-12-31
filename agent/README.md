@@ -11,6 +11,12 @@ Nothing you say is sent anywhere.
   voice detector once.
 - One language per recording. For Hinglish choose Hindi.
 
+## Agent tools
+
+Off until switched on in the app. Then an agent (Claude, through Agent Bridge) that the user allows can call
+`list_audio` and `transcribe_audio`: audio shared into the app, and, if allowed, audio files on the phone, turned
+into text on the phone. Both only read, and neither turns on the microphone. A long file comes in 90 second parts.
+
 ## Releases
 
 Push an `agent-vX.Y.Z` tag, or run the **Release agent app** workflow. It publishes `agent-app-X.Y.Z.apk` as a GitHub

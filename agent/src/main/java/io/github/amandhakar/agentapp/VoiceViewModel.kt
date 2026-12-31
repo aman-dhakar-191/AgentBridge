@@ -1,6 +1,7 @@
 package io.github.amandhakar.agentapp
 
 import android.app.Application
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.getValue
@@ -28,6 +29,23 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var bytesNeeded by mutableStateOf(models.bytesNeeded(VoiceLanguage.HINDI))
         private set
+
+    /** What happened to the last audio another app shared. */
+    var shared by mutableStateOf<String?>(null)
+        private set
+
+    fun addShared(uri: Uri) {
+        thread {
+            val said = try {
+                val name = AudioLibrary(getApplication()).addShared(uri)
+                val off = !VoiceToolService.enabled(getApplication())
+                "Added $name." + if (off) " Switch on agent access below to have it transcribed." else ""
+            } catch (e: Exception) {
+                "Couldn't add that audio. ${e.message.orEmpty()}".trim()
+            }
+            main.post { shared = said }
+        }
+    }
 
     fun choose(choice: VoiceLanguage) {
         if (stage != Stage.IDLE) return
