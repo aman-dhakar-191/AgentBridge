@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,8 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -45,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +58,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import io.github.amandhakar.agenttools.AgentTools
+
+private enum class Screen { HOME, RECORDINGS, LANGUAGES }
 
 class MainActivity : ComponentActivity() {
     private val voice: VoiceViewModel by viewModels()
@@ -65,7 +72,24 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null && !again) takeShared(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
-                Surface(Modifier.fillMaxSize()) { VoiceScreen(voice, ::keepScreenOn) }
+                Surface(Modifier.fillMaxSize()) {
+                    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+                    val home = { screen = Screen.HOME }
+                    BackHandler(enabled = screen != Screen.HOME, onBack = home)
+                    when (screen) {
+                        Screen.HOME -> VoiceScreen(
+                            voice, ::keepScreenOn,
+                            openRecordings = {
+                                // An agent may have changed the list since it was last read.
+                                voice.refresh()
+                                screen = Screen.RECORDINGS
+                            },
+                            openLanguages = { screen = Screen.LANGUAGES },
+                        )
+                        Screen.RECORDINGS -> RecordingsScreen(voice, home)
+                        Screen.LANGUAGES -> LanguagePicker(voice, home)
+                    }
+                }
             }
         }
     }
@@ -73,6 +97,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeShared(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // An agent may have changed the list while the app was out of sight.
+        voice.refresh()
     }
 
     private fun takeShared(intent: Intent) {
@@ -84,7 +114,10 @@ class MainActivity : ComponentActivity() {
     /** The microphone is never left on behind the user's back. */
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) voice.stop()
+        if (!isChangingConfigurations) {
+            voice.stop()
+            voice.player.stop()
+        }
     }
 
     private fun keepScreenOn(on: Boolean) {
@@ -93,8 +126,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit) {
+private fun VoiceScreen(
+    voice: VoiceViewModel,
+    keepScreenOn: (Boolean) -> Unit,
+    openRecordings: () -> Unit,
+    openLanguages: () -> Unit,
+) {
     val context = LocalContext.current
     val stage = voice.stage
     val idle = stage == VoiceViewModel.Stage.IDLE
@@ -110,8 +149,9 @@ private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit) 
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("Voice input test", style = MaterialTheme.typography.headlineSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (language in VoiceLanguage.entries) {
+        val common = listOf(VoiceLanguage.HINDI, VoiceLanguage.ENGLISH)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (language in common) {
                 FilterChip(
                     selected = voice.language == language,
                     onClick = { voice.choose(language) },
@@ -119,6 +159,12 @@ private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit) 
                     label = { Text(language.label) },
                 )
             }
+            FilterChip(
+                selected = voice.language !in common,
+                onClick = openLanguages,
+                enabled = idle,
+                label = { Text(if (voice.language in common) "More languages" else voice.language.label) },
+            )
         }
         OutlinedTextField(
             value = voice.text,
@@ -156,7 +202,7 @@ private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit) 
                         VoiceViewModel.Stage.FINISHING -> "Finishing…"
                         VoiceViewModel.Stage.DOWNLOADING -> "Downloading…"
                         VoiceViewModel.Stage.IDLE ->
-                            if (download) "Download voice model (${(voice.bytesNeeded + 999_999) / 1_000_000} MB)"
+                            if (download) "Download voice model (${megabytes(voice.bytesNeeded)})"
                             else "Speak"
                     },
                 )
@@ -166,6 +212,9 @@ private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit) 
             LinearProgressIndicator(progress = { voice.progress }, Modifier.fillMaxWidth())
         }
         voice.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        OutlinedButton(onClick = openRecordings, enabled = idle, modifier = Modifier.fillMaxWidth()) {
+            Text(if (voice.saved.isEmpty()) "Recordings" else "Recordings (${voice.saved.size})")
+        }
         AgentSection(voice)
         Text(
             "Speech stays on this phone. The model is downloaded once per language. " +
@@ -189,10 +238,11 @@ private fun AgentSection(voice: VoiceViewModel) {
     HorizontalDivider()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
-            Text("Let agents transcribe audio", style = MaterialTheme.typography.titleMedium)
+            Text("Let agents use your recordings", style = MaterialTheme.typography.titleMedium)
             Text(
-                "Claude can get the words of a voice note or recording. The sound stays here; the text is sent. " +
-                    "Each agent app still has to ask you once.",
+                "Claude can turn voice notes into text, and search and read the transcripts of your saved " +
+                    "recordings. It can delete recordings only when you approve it on this phone. The sound stays " +
+                    "here; the text is sent. Each agent app still has to ask you once.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

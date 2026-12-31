@@ -44,7 +44,7 @@
             </intent-filter>
             <meta-data
                 android:name="io.github.amandhakar.agenttools.DESCRIPTION"
-                android:value="Turns voice notes and recordings into text on the phone" />
+                android:value="Turns voice notes into text on the phone, and searches your saved recordings" />
         </service>
     </application>
 </manifest>

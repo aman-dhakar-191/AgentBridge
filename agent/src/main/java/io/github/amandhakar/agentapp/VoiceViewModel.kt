@@ -1,6 +1,7 @@
 package io.github.amandhakar.agentapp
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -17,9 +18,12 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
 
     private val models = VoiceModels(File(application.filesDir, "voice"))
     private val dictation = Dictation(models)
+    val recordings = Recordings(File(application.filesDir, "recordings"))
+    val player = Player()
+    private val prefs = application.getSharedPreferences("voice", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
 
-    var language by mutableStateOf(VoiceLanguage.HINDI)
+    var language by mutableStateOf(prefs.getString("language", null)?.let(VoiceLanguage::of) ?: VoiceLanguage.HINDI)
         private set
     var stage by mutableStateOf(Stage.IDLE)
         private set
@@ -27,8 +31,42 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
     var error by mutableStateOf<String?>(null)
     var progress by mutableStateOf(0f)
         private set
-    var bytesNeeded by mutableStateOf(models.bytesNeeded(VoiceLanguage.HINDI))
+    var bytesNeeded by mutableStateOf(models.bytesNeeded(language))
         private set
+
+    /** The saved recordings, newest first. */
+    var saved by mutableStateOf(recordings.all())
+        private set
+
+    fun ready(choice: VoiceLanguage) = models.bytesNeeded(choice) == 0L
+
+    fun bytesFor(choice: VoiceLanguage) = models.bytesNeeded(choice)
+
+    fun refresh() {
+        saved = recordings.all()
+    }
+
+    fun togglePlay(id: String) {
+        if (player.playing == id) return player.stop()
+        // Not while recording: the microphone would hear it.
+        if (stage != Stage.IDLE) return
+        val file = recordings.audioFile(id)
+        if (file == null || !player.play(id, file)) {
+            error = "Couldn't play that recording."
+            refresh()
+        }
+    }
+
+    fun rename(id: String, name: String) {
+        recordings.rename(id, name)
+        refresh()
+    }
+
+    fun delete(ids: List<String>) {
+        if (player.playing in ids) player.stop()
+        recordings.delete(ids)
+        refresh()
+    }
 
     /** What happened to the last audio another app shared. */
     var shared by mutableStateOf<String?>(null)
@@ -50,6 +88,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
     fun choose(choice: VoiceLanguage) {
         if (stage != Stage.IDLE) return
         language = choice
+        prefs.edit().putString("language", choice.code).apply()
         bytesNeeded = models.bytesNeeded(choice)
         error = null
     }
@@ -79,18 +118,35 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
     fun listen() {
         if (stage != Stage.IDLE || bytesNeeded != 0L) return
         val before = text.trimEnd()
+        val recording = try {
+            recordings.start(language)
+        } catch (e: Exception) {
+            error = "Couldn't start a recording. ${e.message.orEmpty()}".trim()
+            return
+        }
+        player.stop()
         stage = Stage.LISTENING
         error = null
         dictation.start(
             language,
+            onAudio = recording::audio,
             onText = { said ->
+                recording.text(said)
                 main.post { text = listOf(before, said).filter { it.isNotEmpty() }.joinToString(" ") }
             },
             onEnd = { failure ->
+                // Here and not on the main thread, so it is saved even when the screen has gone.
+                val kept = try {
+                    recording.finish()
+                    null
+                } catch (e: Exception) {
+                    "Couldn't save the recording. ${e.message.orEmpty()}".trim()
+                }
                 main.post {
-                    error = failure
+                    error = failure ?: kept
                     bytesNeeded = models.bytesNeeded(language)
                     stage = Stage.IDLE
+                    refresh()
                 }
             },
         )
@@ -102,5 +158,8 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
         dictation.stop()
     }
 
-    override fun onCleared() = dictation.close()
+    override fun onCleared() {
+        player.stop()
+        dictation.close()
+    }
 }
