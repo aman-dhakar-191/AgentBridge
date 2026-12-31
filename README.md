@@ -44,13 +44,16 @@ embedded resources (`{type: "resource", resource: {uri, mimeType, blob}}`) under
 agent can use a video or audio file depends on the agent: one with a sandbox and tools such as ffmpeg or Whisper can
 open the file the client saves.
 
-From SDK 0.14.0, a big response travels in pieces of 100,000 characters: the agent app marks its requests with
+From SDK 0.14.0, a big response travels in pieces (of 50,000 characters from 0.18.1; 100,000 before): the agent app marks its requests with
 `params._meta["io.github.amandhakar.agenttools/parts"] = true`, the tool app keeps a long response for up to 2
 minutes and answers with `{"agenttools/parts": {id, count, length}}`, and the agent app fetches each piece with the
 `agenttools/part` request and joins them. Pass `maxBytes = AgentTools.resultLimitBytes()` to `withFiles` to send up to
 10 MB of files to agent apps that take pieces (Agent Bridge 0.14.0 and later); older agent apps get 170 KB, which is
 what really fits in one binder reply (0.14.2 makes this the default and answers with an error, not silence, when a
 reply is too big).
+One-way binder calls to an app share about half a megabyte of buffer, so from 0.18.1 the agent app fetches one piece
+at a time, asks again for one that didn't fit, and runs tools that only read one at a time for each app
+(`callTool(..., readOnly = true)`). A tool app built with 0.18.1 also tries again when the binder refuses an answer.
 Apps on either side built with older SDKs keep working, since neither side sends pieces unless both can.
 
 Every tool app gets the same **Agent access** screen (`AgentTools.openAccessSettings(context)`): the agent apps

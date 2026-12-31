@@ -130,7 +130,9 @@ class Registry(context: Context) : ToolBackend {
         // A tool that only reads gets a short wait, so a sleeping app gives a clear error instead of hanging. One
         // that changes something may wait for the user's tap on the phone, but not past the tunnel's own limit.
         val readOnly = tool.json.optJSONObject("annotations")?.optBoolean("readOnlyHint", false) == true
-        client.callTool(tool.provider, tool.name, arguments, if (readOnly) READ_CALL_TIMEOUT_MS else ACT_CALL_TIMEOUT_MS)
+        client.callTool(
+            tool.provider, tool.name, arguments, if (readOnly) READ_CALL_TIMEOUT_MS else ACT_CALL_TIMEOUT_MS, readOnly,
+        )
     } catch (e: AgentToolException) {
         McpHandler.errorResult("${e.message ?: "The app refused the call"} (Agent Bridge ${BuildConfig.VERSION_NAME})")
     } catch (e: Exception) {
