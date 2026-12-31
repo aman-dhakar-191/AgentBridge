@@ -63,6 +63,11 @@ jobs:
       - name: Build TinyASR for Android
         run: scripts/build-tinyasr.sh
 
+      # The screen test downloads an Android runtime from Maven Central, which sometimes fails; keep it.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.15.1-sdk34
       - name: Unit tests
         run: ./gradlew --no-daemon :agent:testDebugUnitTest
 

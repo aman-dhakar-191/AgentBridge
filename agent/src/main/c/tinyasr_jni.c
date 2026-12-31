@@ -90,3 +90,32 @@ JNIEXPORT jbyteArray JNICALL FN(finish)(JNIEnv *env, jobject self, jlong session
 JNIEXPORT void JNICALL FN(freeSession)(JNIEnv *env, jobject self, jlong session) {
     tinyasr_session_free((tinyasr_session *) (intptr_t) session);
 }
+
+JNIEXPORT jlong JNICALL FN(newFile)(JNIEnv *env, jobject self, jlong model, jstring language) {
+    const char *lang = (*env)->GetStringUTFChars(env, language, NULL);
+    char err[512] = "";
+    tinyasr_file *f = tinyasr_file_new((const tinyasr_models *) (intptr_t) model, lang, 0, err, sizeof err);
+    (*env)->ReleaseStringUTFChars(env, language, lang);
+    if (f == NULL) fail(env, err);
+    return (jlong) (intptr_t) f;
+}
+
+JNIEXPORT void JNICALL FN(filePush)(JNIEnv *env, jobject self, jlong file, jfloatArray pcm, jint count) {
+    jfloat *samples = (*env)->GetFloatArrayElements(env, pcm, NULL);
+    if (samples == NULL) return;
+    tinyasr_file_push((tinyasr_file *) (intptr_t) file, samples, (size_t) count);
+    (*env)->ReleaseFloatArrayElements(env, pcm, samples, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL FN(fileFinish)(JNIEnv *env, jobject self, jlong file) {
+    tinyasr_file_finish((tinyasr_file *) (intptr_t) file);
+}
+
+JNIEXPORT jbyteArray JNICALL FN(fileNext)(JNIEnv *env, jobject self, jlong file) {
+    const char *json = tinyasr_file_next((tinyasr_file *) (intptr_t) file);
+    return json == NULL ? NULL : utf8(env, json);
+}
+
+JNIEXPORT void JNICALL FN(freeFile)(JNIEnv *env, jobject self, jlong file) {
+    tinyasr_file_free((tinyasr_file *) (intptr_t) file);
+}

@@ -1,7 +1,10 @@
 package io.github.amandhakar.agentapp
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -26,22 +29,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
+import io.github.amandhakar.agenttools.AgentTools
 
 class MainActivity : ComponentActivity() {
     private val voice: VoiceViewModel by viewModels()
@@ -49,11 +60,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Opening it again from the recent apps list must not add the shared file a second time.
+        val again = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !again) takeShared(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) { VoiceScreen(voice, ::keepScreenOn) }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeShared(intent)
+    }
+
+    private fun takeShared(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return
+        voice.addShared(uri)
     }
 
     /** The microphone is never left on behind the user's back. */
@@ -141,11 +166,58 @@ private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit) 
             LinearProgressIndicator(progress = { voice.progress }, Modifier.fillMaxWidth())
         }
         voice.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        AgentSection(voice)
         Text(
             "Speech stays on this phone. The model is downloaded once per language. " +
                 "Uses TinyASR (Apache 2.0) and Silero VAD (MIT); trained mainly on YODAS v3 (CC BY 3.0).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** Whether agents may ask for audio as text. Off until switched on here. */
+@Composable
+private fun AgentSection(voice: VoiceViewModel) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(VoiceToolService.enabled(context)) }
+    val library = remember { AudioLibrary(context) }
+    var seesPhoneAudio by remember { mutableStateOf(library.canSeePhoneAudio()) }
+    val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val askAudio = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { seesPhoneAudio = it }
+
+    HorizontalDivider()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("Let agents transcribe audio", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Claude can get the words of a voice note or recording. The sound stays here; the text is sent. " +
+                    "Each agent app still has to ask you once.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = on,
+            onCheckedChange = {
+                on = it
+                VoiceToolService.setEnabled(context, it)
+                // The "may this agent use the app?" question is a notification.
+                if (it && Build.VERSION.SDK_INT >= 33) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            },
+        )
+    }
+    if (on) {
+        Text(
+            "To add a voice note, share it to this app.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        voice.shared?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (!seesPhoneAudio) {
+            TextButton(onClick = { askAudio.launch(library.phonePermission) }) { Text("Also allow audio files on this phone") }
+        }
+        TextButton(onClick = { AgentTools.openAccessSettings(context) }) { Text("Agent access") }
+    } else {
+        voice.shared?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }

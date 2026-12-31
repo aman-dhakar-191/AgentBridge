@@ -1,8 +1,10 @@
 package io.github.amandhakar.agentapp
 
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +22,11 @@ class ScreenTest {
     fun theScreenOpensAndAsksForTheModelFirst() {
         compose.onNodeWithText("Voice input test").assertExists()
         compose.onNodeWithText("Download voice model", substring = true).assertExists()
-        compose.onNodeWithText("English").performClick()
+        compose.onNodeWithText("Let agents transcribe audio").assertExists()
+        compose.onNodeWithText("Agent access").assertDoesNotExist()
+        compose.onNode(isToggleable()).performScrollTo().performClick()
+        compose.onNodeWithText("Agent access").assertExists()
+        compose.onNodeWithText("English").performScrollTo().performClick()
         compose.onNodeWithText("Download voice model", substring = true).assertExists()
     }
 }
