@@ -58,10 +58,7 @@ android {
             all {
                 // Several screen tests in one JVM outgrow Gradle's default of 512 MB.
                 it.maxHeapSize = "2g"
-                it.testLogging {
-                    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
-                    showStandardStreams = true
-                }
+                it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL }
             }
         }
     }
