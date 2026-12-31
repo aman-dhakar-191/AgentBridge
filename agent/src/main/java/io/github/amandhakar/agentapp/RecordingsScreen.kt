@@ -133,7 +133,7 @@ private fun RecordingRow(voice: VoiceViewModel, recording: Recording, query: Str
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "${Recordings.length(recording.seconds)} · ${recording.languageLabel}",
+                "${Recordings.length(recording.seconds)} · ${recording.languageShown}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -177,7 +177,7 @@ private fun RecordingDetails(voice: VoiceViewModel, recording: Recording, onClos
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         PlayButton(voice, recording)
-                        Text("${Recordings.length(recording.seconds)} · ${recording.languageLabel}")
+                        Text("${Recordings.length(recording.seconds)} · ${recording.languageShown}")
                     }
                     SelectionContainer {
                         Text(

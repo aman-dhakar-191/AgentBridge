@@ -9,9 +9,15 @@ transcript, and can be searched by date, name or words. Nothing you say is sent 
 - Build the native library first: `scripts/build-tinyasr.sh` (needs rustup and the Android NDK).
 - Models download from Hugging Face the first time a language is used: 30 to 40 MB each, plus a 2 MB voice detector
   once. Several languages can share one file. Checksums are pinned to one revision.
-- One language per recording, chosen by you. For Hinglish choose Hindi. TinyASR also ships a language detector
-  (tinylid); the app doesn't use it yet. Its extra spellings (Devanagari-only Hindi and Marathi, kana-only Japanese,
+- One language per recording. For Hinglish choose Hindi. TinyASR's extra spellings (Devanagari-only Hindi and Marathi, kana-only Japanese,
   Uzbek "Latin-Russian") aren't offered.
+
+## Auto detect
+
+**Auto detect** uses TinyASR's detector (tinylid, 4 MB). It listens for 3 seconds of speech, picks the language, then
+writes all that was said. It chooses between Hindi, English and any other language you have recorded in by hand: all
+downloaded languages would be too many, since several share one file. Agents pass `language: "auto"`, which is picked
+from the first minute of the file. A recording shows "(auto)" after a detected language.
 
 ## Recordings
 

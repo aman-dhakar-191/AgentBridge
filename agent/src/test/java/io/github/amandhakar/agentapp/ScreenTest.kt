@@ -70,4 +70,13 @@ class ScreenTest {
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("Nothing recorded yet", substring = true).assertExists()
     }
+
+    @Test
+    fun autoDetectCanBePickedAndLeftAgain() {
+        compose.onNodeWithText("Auto detect").performClick()
+        compose.onNodeWithText("Picks among Hindi, English", substring = true).assertExists()
+        compose.onNodeWithText("Download voice model", substring = true).assertExists()
+        compose.onNodeWithText("English").performClick()
+        compose.onNodeWithText("Picks among Hindi, English", substring = true).assertDoesNotExist()
+    }
 }

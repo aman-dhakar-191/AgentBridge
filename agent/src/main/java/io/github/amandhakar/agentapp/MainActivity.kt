@@ -151,19 +151,37 @@ private fun VoiceScreen(
         Text("Voice input test", style = MaterialTheme.typography.headlineSmall)
         val common = listOf(VoiceLanguage.HINDI, VoiceLanguage.ENGLISH)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = voice.auto,
+                onClick = { voice.chooseAuto() },
+                enabled = idle,
+                label = { Text("Auto detect") },
+            )
             for (language in common) {
                 FilterChip(
-                    selected = voice.language == language,
+                    selected = !voice.auto && voice.language == language,
                     onClick = { voice.choose(language) },
                     enabled = idle,
                     label = { Text(language.label) },
                 )
             }
             FilterChip(
-                selected = voice.language !in common,
+                selected = !voice.auto && voice.language !in common,
                 onClick = openLanguages,
                 enabled = idle,
-                label = { Text(if (voice.language in common) "More languages" else voice.language.label) },
+                label = { Text(if (voice.auto || voice.language in common) "More languages" else voice.language.label) },
+            )
+        }
+        if (voice.auto) {
+            Text(
+                when {
+                    voice.detected != null -> "Detected: ${voice.detected?.label}"
+                    listening -> "Listening. Working out the language…"
+                    else -> "Picks among Hindi, English and other languages you've recorded in by hand. " +
+                        "One language per recording."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         OutlinedTextField(

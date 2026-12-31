@@ -68,7 +68,7 @@ fun LanguagePicker(voice: VoiceViewModel, onClose: () -> Unit) {
                     Text(
                         language.label,
                         Modifier.weight(1f),
-                        color = if (language == voice.language) {
+                        color = if (!voice.auto && language == voice.language) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurface

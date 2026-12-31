@@ -146,5 +146,6 @@ object RecordingTools {
         )
         .put("language", recording.languageLabel)
         .put("language_code", recording.language)
+        .put("language_detected", recording.detected)
         .put("seconds", recording.seconds)
 }
