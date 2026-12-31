@@ -55,6 +55,7 @@ class AgentToolClient(
     private val ids = AtomicLong(1)
     private val lock = Mutex()
     private val connections = HashMap<ComponentName, Connection>()
+    private val reads = ReadTurns()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Every installed app with an exported tool service. Needs no permission and no network. */
@@ -118,9 +119,23 @@ class AgentToolClient(
     suspend fun listTools(provider: ToolProvider): JSONArray =
         unwrap(request(provider, "tools/list")).optJSONArray("tools") ?: JSONArray()
 
-    /** Returns the tool's result ({content, structuredContent?, isError}). Protocol errors are thrown. */
-    suspend fun callTool(provider: ToolProvider, name: String, arguments: JSONObject, waitMs: Long = timeoutMs): JSONObject =
-        unwrap(request(provider, "tools/call", JSONObject().put("name", name).put("arguments", arguments), waitMs))
+    /**
+     * Returns the tool's result ({content, structuredContent?, isError}). Protocol errors are thrown.
+     * Set [readOnly] for a tool that only reads (its readOnlyHint): such calls to one app then run one at a time, so
+     * big answers don't crowd each other out, and run once more when an answer was lost on the way.
+     */
+    suspend fun callTool(
+        provider: ToolProvider,
+        name: String,
+        arguments: JSONObject,
+        waitMs: Long = timeoutMs,
+        readOnly: Boolean = false,
+    ): JSONObject {
+        val call = suspend {
+            unwrap(request(provider, "tools/call", JSONObject().put("name", name).put("arguments", arguments), waitMs))
+        }
+        return if (readOnly) reads.run(provider.component, call) else call()
+    }
 
     /** The app's recorded events after [afterId], oldest first. Throws when the app has events turned off. */
     suspend fun listEvents(provider: ToolProvider, afterId: Long = 0, limit: Int = 50, waitMs: Long = timeoutMs): JSONArray =

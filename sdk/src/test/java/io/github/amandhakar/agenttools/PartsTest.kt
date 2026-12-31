@@ -14,6 +14,9 @@ class PartsTest {
     private fun partRequest(id: String, index: Int) =
         JsonRpc.request(99, AgentTools.METHOD_PART, JSONObject().put("id", id).put("index", index)).toString()
 
+    /** What the tool app does with a request for a piece: answer it, and note that the answer went. */
+    private fun Parts.send(uid: Int, raw: String): String = answer(uid, raw)!!.also { delivered(uid, raw) }
+
     @Test
     fun shortOrUnflaggedResponsesGoAsTheyAre() {
         val parts = Parts(pieceChars = 100)
@@ -31,7 +34,7 @@ class PartsTest {
         val envelope = parts.wrap(1, 7, long, callerTakesPieces = true)
         assertTrue(envelope.length < 200)
         assertEquals(7, JSONObject(envelope).getInt("id"))
-        val joined = Parts.join(envelope) { id, i -> parts.answer(1, partRequest(id, i))!! }
+        val joined = Parts.join(envelope) { id, i -> parts.send(1, partRequest(id, i)) }
         assertEquals(long, joined)
         // Fully read, so it's gone.
         assertEquals(0, parts.size())
@@ -44,7 +47,7 @@ class PartsTest {
         val long = response(700)
         val envelope = parts.wrap(1, 7, long, callerTakesPieces = true).replace("/", "\\/")
         assertTrue(envelope.contains("agenttools\\/parts"))
-        assertEquals(long, Parts.join(envelope) { id, i -> parts.answer(1, partRequest(id, i))!! })
+        assertEquals(long, Parts.join(envelope) { id, i -> parts.send(1, partRequest(id, i)) })
     }
 
     @Test
