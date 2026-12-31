@@ -10,15 +10,6 @@ import java.util.zip.GZIPInputStream
 /** A file of the official model repository: [name] unpacked, downloaded as `name.gz` with this hash and size. */
 data class ModelFile(val name: String, val sha256: String, val size: Long)
 
-/**
- * One language per recording. The Hindi model has no "Hinglish" setting: it writes Hindi in Devanagari and may
- * write English words in either script.
- */
-enum class VoiceLanguage(val label: String, val code: String, val model: ModelFile) {
-    HINDI("Hindi / Hinglish", "hi", ModelFile("hi-mr-ur.tzf", "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed", 31845582L)),
-    ENGLISH("English", "en", ModelFile("en-ru-uk.tzf", "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53", 33400935L)),
-}
-
 /** Downloads each model the first time its language is used and keeps it in the app's own storage. */
 class VoiceModels(private val dir: File, private val base: String = BASE) {
     fun file(model: ModelFile) = File(dir, model.name)

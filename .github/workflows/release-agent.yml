@@ -94,7 +94,7 @@ jobs:
           tag_name: agent-v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: Agent voice test ${{ steps.version.outputs.version }}
-          body: ${{ inputs.notes || 'Test build of the agent app. It has one screen, offline voice input in Hindi/Hinglish or English. The voice model is downloaded on first use.' }}
+          body: ${{ inputs.notes || 'Test build of the agent app. Offline voice input in the languages TinyASR publishes, with every recording and its transcript kept on the phone and searchable. A voice model is downloaded on first use of its language.' }}
           prerelease: true
           make_latest: false
           generate_release_notes: false

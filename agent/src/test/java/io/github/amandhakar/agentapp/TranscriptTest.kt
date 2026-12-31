@@ -29,4 +29,12 @@ class TranscriptTest {
         )
         assertEquals("Call mom.", transcript.text)
     }
+
+    /** Chinese comes a character at a time, marked to be written with no space between. */
+    @Test
+    fun joinedWordsGetNoSpace() {
+        val transcript = Transcript()
+        transcript.accept("""[{"type":"commit","words":[{"text":"报"},{"text":"告","join":true},{"text":"OK"}]}]""")
+        assertEquals("报告 OK", transcript.text)
+    }
 }

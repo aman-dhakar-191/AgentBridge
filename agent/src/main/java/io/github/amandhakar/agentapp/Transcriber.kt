@@ -22,12 +22,11 @@ class Transcriber(private val models: VoiceModels, private val library: AudioLib
             library.open(id, extractor)
             model = TinyAsr.load(models.file(language.model).path, models.file(VoiceModels.VAD).path)
             file = TinyAsr.newFile(model, language.code)
-            val words = mutableListOf<String>()
+            val words = mutableListOf<Word>()
             fun drain() {
                 while (true) {
                     val json = TinyAsr.fileNext(file) ?: break
-                    val array = JSONArray(String(json, Charsets.UTF_8))
-                    for (i in 0 until array.length()) words += array.getJSONObject(i).getString("text")
+                    words += Word.list(JSONArray(String(json, Charsets.UTF_8)))
                 }
             }
             val part = AudioDecoder.read(extractor, start, PART_SECONDS) { samples ->
@@ -36,7 +35,7 @@ class Transcriber(private val models: VoiceModels, private val library: AudioLib
             }
             TinyAsr.fileFinish(file)
             drain()
-            Result(words.joinToString(" "), part)
+            Result(Word.sentence(words), part)
         } finally {
             if (file != 0L) TinyAsr.freeFile(file)
             if (model != 0L) TinyAsr.free(model)

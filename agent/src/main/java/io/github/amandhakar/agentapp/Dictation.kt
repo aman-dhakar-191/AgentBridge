@@ -9,14 +9,15 @@ import kotlin.concurrent.thread
 
 /**
  * Records from the microphone and turns it into text on the phone. One thread reads the audio and another runs
- * TinyASR, so nothing said while the model loads is lost. The callbacks arrive on the TinyASR thread.
+ * TinyASR, so nothing said while the model loads is lost. [onAudio] arrives on the microphone thread, the other
+ * callbacks on the TinyASR thread.
  */
 class Dictation(private val models: VoiceModels) {
     private val asr = Executors.newSingleThreadExecutor()
 
     // The next two are only touched on the asr thread.
     private var model = 0L
-    private var loaded: VoiceLanguage? = null
+    private var loaded: ModelFile? = null
 
     @Volatile
     private var recording = false
@@ -24,7 +25,12 @@ class Dictation(private val models: VoiceModels) {
 
     /** Listens until [stop]. [onEnd] comes once, after the last [onText], with a message if something failed. */
     @SuppressLint("MissingPermission") // The screen asks for the microphone first.
-    fun start(language: VoiceLanguage, onText: (String) -> Unit, onEnd: (String?) -> Unit) {
+    fun start(
+        language: VoiceLanguage,
+        onAudio: (FloatArray, Int) -> Unit,
+        onText: (String) -> Unit,
+        onEnd: (String?) -> Unit,
+    ) {
         recording = true
         var session = 0L
         var failure: String? = null
@@ -67,7 +73,10 @@ class Dictation(private val models: VoiceModels) {
                     val buffer = FloatArray(RATE / 10)
                     val n = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                     check(n >= 0) { "The microphone stopped ($n)" }
-                    if (n > 0) asr.execute { guard { take(TinyAsr.push(session, buffer, n)) } }
+                    if (n > 0) {
+                        onAudio(buffer, n)
+                        asr.execute { guard { take(TinyAsr.push(session, buffer, n)) } }
+                    }
                 }
             } catch (e: Exception) {
                 microphoneFailure = e.message ?: "The microphone isn't available"
@@ -99,7 +108,8 @@ class Dictation(private val models: VoiceModels) {
     }
 
     private fun load(language: VoiceLanguage) {
-        if (loaded == language) return
+        // Languages that share a model file share the loaded model.
+        if (loaded == language.model) return
         release()
         val file = models.file(language.model)
         try {
@@ -110,7 +120,7 @@ class Dictation(private val models: VoiceModels) {
             models.file(VoiceModels.VAD).delete()
             throw e
         }
-        loaded = language
+        loaded = language.model
     }
 
     private fun release() {
