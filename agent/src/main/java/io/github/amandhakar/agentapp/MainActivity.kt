@@ -79,7 +79,11 @@ class MainActivity : ComponentActivity() {
                     when (screen) {
                         Screen.HOME -> VoiceScreen(
                             voice, ::keepScreenOn,
-                            openRecordings = { screen = Screen.RECORDINGS },
+                            openRecordings = {
+                                // An agent may have changed the list since it was last read.
+                                voice.refresh()
+                                screen = Screen.RECORDINGS
+                            },
                             openLanguages = { screen = Screen.LANGUAGES },
                         )
                         Screen.RECORDINGS -> RecordingsScreen(voice, home)

@@ -26,7 +26,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +48,6 @@ fun RecordingsScreen(voice: VoiceViewModel, onBack: () -> Unit) {
     val found = remember(saved, query) { if (query.isBlank()) saved else voice.recordings.search(query) }
     val today = LocalDate.now()
 
-    LaunchedEffect(Unit) { voice.refresh() }
     DisposableEffect(Unit) { onDispose { voice.player.stop() } }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {

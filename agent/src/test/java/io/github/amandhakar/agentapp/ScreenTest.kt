@@ -10,8 +10,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import java.io.File
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.printToString
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,9 +60,6 @@ class ScreenTest {
         live.text("Call the plumber about the tap")
         live.finish()
         compose.onNodeWithText("Recordings").performScrollTo().performClick()
-        compose.waitForIdle()
-        println("SAVED " + Recordings(File(compose.activity.filesDir, "recordings")).all())
-        println(compose.onRoot(useUnmergedTree = true).printToString(30))
         compose.onNodeWithText("Today").assertExists()
         compose.onNodeWithText("0:02 · English").assertExists()
         compose.onNodeWithText("Call the plumber about the tap").performClick()
