@@ -67,20 +67,31 @@ class VoiceToolService : AgentToolService() {
                 string("id", "The id from list_audio", required = true)
                 string(
                     "language",
-                    "The code of the language spoken: \"hi\" for Hindi or Hinglish (the default), \"en\" for English, " +
+                    "The code of the language spoken: \"auto\" to detect it (use this when you don't know), " +
+                        "\"hi\" for Hindi or Hinglish (the default), \"en\" for English, " +
                         "or one of " + VoiceLanguage.ALL.drop(2).joinToString(" ") { it.code },
                 )
                 integer("start_seconds", "Where to start, 0 if left out", min = 0)
             },
         ) { args ->
             val code = args.optString("language").ifEmpty { "hi" }
-            val language = VoiceLanguage.of(code)
-                ?: throw IllegalArgumentException("Unknown language \"$code\". Use a code from this tool's description.")
+            val language = if (code.equals(AutoDetect.CODE, ignoreCase = true)) {
+                null
+            } else {
+                VoiceLanguage.of(code)
+                    ?: throw IllegalArgumentException("Unknown language \"$code\". Use a code from this tool's description.")
+            }
             val start = args.optInt("start_seconds", 0).coerceAtLeast(0).toDouble()
-            val (text, part) = transcriber.transcribe(args.getString("id"), language, start)
+            val (text, part, spoken) = transcriber.transcribe(
+                args.getString("id"),
+                language,
+                { AutoDetect.candidates(this, VoiceModels(File(filesDir, "voice")), recordings) },
+                start,
+            )
             ToolResult.json(JSONObject().apply {
                 put("text", text)
-                put("language", language.code)
+                put("language", spoken.code)
+                put("language_detected", language == null)
                 put("start_seconds", start)
                 put("end_seconds", part.end)
                 part.duration?.let { put("duration_seconds", it) }

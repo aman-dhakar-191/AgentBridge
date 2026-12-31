@@ -21,8 +21,15 @@ data class Recording(
     val language: String,
     val seconds: Double,
     val text: String,
+    /** True when the language was picked by auto detect and not by the user. */
+    val detected: Boolean = false,
 ) {
-    val languageLabel get() = VoiceLanguage.of(language)?.label ?: language
+    /** [language] is empty when auto detect heard nothing to go on. */
+    val languageLabel
+        get() = if (language.isEmpty()) "Language not detected" else VoiceLanguage.of(language)?.label ?: language
+
+    /** What a list shows: the language, and that it was picked for them. */
+    val languageShown get() = if (detected && language.isNotEmpty()) "$languageLabel (auto)" else languageLabel
 
     fun date(zone: ZoneId = ZoneId.systemDefault()): LocalDate = Instant.ofEpochMilli(createdMillis).atZone(zone).toLocalDate()
 }
@@ -56,6 +63,11 @@ class Recordings(private val dir: File) {
             }
         }
 
+        /** The language auto detect picked. */
+        fun language(code: String) {
+            synchronized(lock) { read(id)?.let { write(it.copy(language = code)) } }
+        }
+
         /** Null when there was nothing worth keeping, such as a microphone that never started. */
         fun finish(): Recording? = synchronized(lock) {
             try {
@@ -74,7 +86,8 @@ class Recordings(private val dir: File) {
         }
     }
 
-    fun start(language: VoiceLanguage, now: Long = System.currentTimeMillis()): Live = synchronized(lock) {
+    /** With no [language] it is to be detected: [Live.language] says which. */
+    fun start(language: VoiceLanguage?, now: Long = System.currentTimeMillis()): Live = synchronized(lock) {
         dir.mkdirs()
         var id = "r$now"
         var n = 1
@@ -87,7 +100,7 @@ class Recordings(private val dir: File) {
             throw e
         }
         val name = "Recording " + NAME.format(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()))
-        write(Recording(id, name, now, language.code, 0.0, ""))
+        write(Recording(id, name, now, language?.code.orEmpty(), 0.0, "", detected = language == null))
         Live(id, output)
     }
 
@@ -152,6 +165,7 @@ class Recordings(private val dir: File) {
             language = saved.getString("language"),
             seconds = (wav(id).length() - HEADER).coerceAtLeast(0) / BYTES_PER_SECOND.toDouble(),
             text = saved.getString("text"),
+            detected = saved.optBoolean("detected"),
         )
     } catch (_: Exception) {
         null
@@ -163,6 +177,7 @@ class Recordings(private val dir: File) {
             .put("created", recording.createdMillis)
             .put("language", recording.language)
             .put("text", recording.text)
+            .put("detected", recording.detected)
         val part = File(dir, recording.id + ".json.part")
         part.writeText(saved.toString())
         part.renameTo(json(recording.id))

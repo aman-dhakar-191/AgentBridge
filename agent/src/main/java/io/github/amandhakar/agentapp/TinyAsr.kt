@@ -23,4 +23,14 @@ object TinyAsr {
     /** The next words as UTF-8 JSON, or null when there are none until more audio or the end. */
     external fun fileNext(file: Long): ByteArray?
     external fun freeFile(file: Long)
+
+    // tinylid, which tells which language is spoken.
+    external fun lidLoad(model: String, vad: String): Long
+
+    /** How many of the first [count] samples are speech. */
+    external fun lidSpeech(lid: Long, pcm: FloatArray, count: Int): Int
+
+    /** The code among [candidates] (comma separated) that is spoken, or null when there is no speech. */
+    external fun lidDetect(lid: Long, pcm: FloatArray, count: Int, candidates: String): String?
+    external fun lidFree(lid: Long)
 }

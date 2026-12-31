@@ -23,10 +23,16 @@ class Dictation(private val models: VoiceModels) {
     private var recording = false
     private var microphone: Thread? = null
 
-    /** Listens until [stop]. [onEnd] comes once, after the last [onText], with a message if something failed. */
+    /**
+     * Listens until [stop]. With no [language] it is detected from the first seconds of speech, among [candidates], and
+     * told to [onLanguage]; the words start after that. [onEnd] comes once, after the last [onText], with a message if
+     * something failed.
+     */
     @SuppressLint("MissingPermission") // The screen asks for the microphone first.
     fun start(
-        language: VoiceLanguage,
+        language: VoiceLanguage?,
+        candidates: List<VoiceLanguage>,
+        onLanguage: (VoiceLanguage) -> Unit,
         onAudio: (FloatArray, Int) -> Unit,
         onText: (String) -> Unit,
         onEnd: (String?) -> Unit,
@@ -35,6 +41,9 @@ class Dictation(private val models: VoiceModels) {
         var session = 0L
         var failure: String? = null
         val transcript = Transcript()
+        // Only while the language is still unknown.
+        var detector: LanguageDetector? = null
+        var opening: AutoDetect.Opening? = null
 
         fun guard(step: () -> Unit) {
             if (failure != null) return
@@ -52,10 +61,37 @@ class Dictation(private val models: VoiceModels) {
             onText(transcript.text)
         }
 
+        fun begin(spoken: VoiceLanguage) {
+            load(spoken)
+            session = TinyAsr.newSession(model, spoken.code)
+        }
+
+        /** Picks the language from what has been held, then gives the recognizer all of it. */
+        fun detect() {
+            val held = opening ?: return
+            val spoken = detector?.detect(held.samples, held.size) ?: return
+            detector?.close()
+            detector = null
+            opening = null
+            onLanguage(spoken)
+            begin(spoken)
+            var from = 0
+            while (from < held.size) {
+                val count = minOf(RATE / 10, held.size - from)
+                take(TinyAsr.push(session, held.samples.copyOfRange(from, from + count), count))
+                from += count
+            }
+        }
+
         asr.execute {
             guard {
-                load(language)
-                session = TinyAsr.newSession(model, language.code)
+                if (language != null) {
+                    begin(language)
+                } else {
+                    val loaded = LanguageDetector(models, candidates)
+                    detector = loaded
+                    opening = AutoDetect.Opening(loaded::speechSeconds)
+                }
             }
         }
         microphone = thread(name = "microphone") {
@@ -75,7 +111,12 @@ class Dictation(private val models: VoiceModels) {
                     check(n >= 0) { "The microphone stopped ($n)" }
                     if (n > 0) {
                         onAudio(buffer, n)
-                        asr.execute { guard { take(TinyAsr.push(session, buffer, n)) } }
+                        asr.execute {
+                            guard {
+                                if (session != 0L) take(TinyAsr.push(session, buffer, n))
+                                else if (opening?.add(buffer, n) == true) detect()
+                            }
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -85,7 +126,13 @@ class Dictation(private val models: VoiceModels) {
                 recorder?.release()
             }
             asr.execute {
-                guard { take(TinyAsr.finish(session)) }
+                guard {
+                    // Stopped before there was much to go on: detect from what there is.
+                    if (session == 0L) detect()
+                    if (session != 0L) take(TinyAsr.finish(session))
+                }
+                detector?.close()
+                detector = null
                 if (session != 0L) TinyAsr.freeSession(session)
                 onEnd(failure ?: microphoneFailure)
             }

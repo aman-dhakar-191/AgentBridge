@@ -25,20 +25,29 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
 
     var language by mutableStateOf(prefs.getString("language", null)?.let(VoiceLanguage::of) ?: VoiceLanguage.HINDI)
         private set
+
+    /** Whether the language is detected from what is said; [language] is then left as it was. */
+    var auto by mutableStateOf(prefs.getBoolean("auto", false))
+        private set
+
+    /** What auto detect picked for the latest recording, or null. */
+    var detected by mutableStateOf<VoiceLanguage?>(null)
+        private set
     var stage by mutableStateOf(Stage.IDLE)
         private set
     var text by mutableStateOf("")
     var error by mutableStateOf<String?>(null)
     var progress by mutableStateOf(0f)
         private set
-    var bytesNeeded by mutableStateOf(models.bytesNeeded(language))
+    var bytesNeeded by mutableStateOf(models.bytesNeeded(chosen()))
         private set
 
     /** The saved recordings, newest first. */
     var saved by mutableStateOf(recordings.all())
         private set
 
-    fun ready(choice: VoiceLanguage) = models.bytesNeeded(choice) == 0L
+    /** The language to use, or null to detect it. */
+    private fun chosen() = if (auto) null else language
 
     fun bytesFor(choice: VoiceLanguage) = models.bytesNeeded(choice)
 
@@ -88,14 +97,27 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
     fun choose(choice: VoiceLanguage) {
         if (stage != Stage.IDLE) return
         language = choice
-        prefs.edit().putString("language", choice.code).apply()
-        bytesNeeded = models.bytesNeeded(choice)
+        auto = false
+        prefs.edit().putString("language", choice.code).putBoolean("auto", false).apply()
+        picked()
+    }
+
+    fun chooseAuto() {
+        if (stage != Stage.IDLE) return
+        auto = true
+        prefs.edit().putBoolean("auto", true).apply()
+        picked()
+    }
+
+    private fun picked() {
+        detected = null
+        bytesNeeded = models.bytesNeeded(chosen())
         error = null
     }
 
     fun download() {
         if (stage != Stage.IDLE) return
-        val wanted = language
+        val wanted = chosen()
         stage = Stage.DOWNLOADING
         progress = 0f
         error = null
@@ -108,7 +130,7 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
             }
             main.post {
                 error = failure
-                bytesNeeded = models.bytesNeeded(language)
+                bytesNeeded = models.bytesNeeded(chosen())
                 stage = Stage.IDLE
             }
         }
@@ -118,17 +140,29 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
     fun listen() {
         if (stage != Stage.IDLE || bytesNeeded != 0L) return
         val before = text.trimEnd()
+        val choice = chosen()
         val recording = try {
-            recordings.start(language)
+            recordings.start(choice)
         } catch (e: Exception) {
             error = "Couldn't start a recording. ${e.message.orEmpty()}".trim()
             return
         }
+        // Recording in a language by hand makes it one that auto detect chooses between.
+        choice?.let { AutoDetect.addUsed(getApplication(), it) }
+        val candidates = if (choice == null) AutoDetect.candidates(getApplication(), models, recordings) else emptyList()
         player.stop()
+        detected = null
         stage = Stage.LISTENING
         error = null
+        var spoken = choice
         dictation.start(
-            language,
+            choice,
+            candidates,
+            onLanguage = { found ->
+                spoken = found
+                recording.language(found.code)
+                main.post { detected = found }
+            },
             onAudio = recording::audio,
             onText = { said ->
                 recording.text(said)
@@ -144,7 +178,8 @@ class VoiceViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 main.post {
                     error = failure ?: kept
-                    bytesNeeded = models.bytesNeeded(language)
+                        ?: if (spoken == null) "Couldn't tell the language: no clear speech was heard." else null
+                    bytesNeeded = models.bytesNeeded(chosen())
                     stage = Stage.IDLE
                     refresh()
                 }
