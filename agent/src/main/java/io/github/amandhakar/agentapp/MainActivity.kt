@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
 import io.github.amandhakar.agenttools.AgentTools
 
+private enum class Screen { HOME, RECORDINGS, LANGUAGES }
+
 class MainActivity : ComponentActivity() {
     private val voice: VoiceViewModel by viewModels()
 
@@ -71,12 +73,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 Surface(Modifier.fillMaxSize()) {
-                    var recordings by rememberSaveable { mutableStateOf(false) }
-                    if (recordings) {
-                        BackHandler { recordings = false }
-                        RecordingsScreen(voice) { recordings = false }
-                    } else {
-                        VoiceScreen(voice, ::keepScreenOn) { recordings = true }
+                    var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+                    val home = { screen = Screen.HOME }
+                    BackHandler(enabled = screen != Screen.HOME, onBack = home)
+                    when (screen) {
+                        Screen.HOME -> VoiceScreen(
+                            voice, ::keepScreenOn,
+                            openRecordings = { screen = Screen.RECORDINGS },
+                            openLanguages = { screen = Screen.LANGUAGES },
+                        )
+                        Screen.RECORDINGS -> RecordingsScreen(voice, home)
+                        Screen.LANGUAGES -> LanguagePicker(voice, home)
                     }
                 }
             }
@@ -117,7 +124,12 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit, openRecordings: () -> Unit) {
+private fun VoiceScreen(
+    voice: VoiceViewModel,
+    keepScreenOn: (Boolean) -> Unit,
+    openRecordings: () -> Unit,
+    openLanguages: () -> Unit,
+) {
     val context = LocalContext.current
     val stage = voice.stage
     val idle = stage == VoiceViewModel.Stage.IDLE
@@ -126,9 +138,7 @@ private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit, 
         if (granted) voice.listen()
         else voice.error = "Voice input needs the microphone. You can allow it in the app's settings."
     }
-    var picking by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(idle) { keepScreenOn(!idle) }
-    if (picking && idle) LanguagePicker(voice) { picking = false }
 
     Column(
         Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -147,7 +157,7 @@ private fun VoiceScreen(voice: VoiceViewModel, keepScreenOn: (Boolean) -> Unit, 
             }
             FilterChip(
                 selected = voice.language !in common,
-                onClick = { picking = true },
+                onClick = openLanguages,
                 enabled = idle,
                 label = { Text(if (voice.language in common) "More languages" else voice.language.label) },
             )

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,5 +51,21 @@ class ScreenTest {
         compose.onNodeWithText("Nothing recorded yet", substring = true).assertExists()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Voice input test").assertExists()
+    }
+
+    @Test
+    fun aSavedRecordingIsListedAndOpens() {
+        val live = Recordings(File(compose.activity.filesDir, "recordings")).start(VoiceLanguage.ENGLISH)
+        live.audio(FloatArray(32_000), 32_000)
+        live.text("Call the plumber about the tap")
+        live.finish()
+        compose.onNodeWithText("Recordings").performScrollTo().performClick()
+        compose.onNodeWithText("Today").assertExists()
+        compose.onNodeWithText("0:02 · English").assertExists()
+        compose.onNodeWithText("Call the plumber about the tap").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("The sound and the transcript are removed for good.").assertExists()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Nothing recorded yet", substring = true).assertExists()
     }
 }
